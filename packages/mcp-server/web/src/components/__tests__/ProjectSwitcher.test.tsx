@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, waitFor, within, act } from "@testing-library/react";
+import { render, screen, waitFor, within, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ProjectSwitcher } from "../ProjectSwitcher";
 import { setCurrentHost } from "../../lib/api";
@@ -16,6 +16,12 @@ import type { Artifact } from "@deeppairing/shared";
  */
 interface FakeDaemon {
   projects: unknown[];
+  projectResponse?: { body: unknown; status: number };
+  heldProjects?: Array<{
+    query: string;
+    signal: AbortSignal | null | undefined;
+    release: (projects: unknown[]) => void;
+  }>;
   inbox: { totals: unknown } & Record<string, unknown>;
   calls: string[];
   /** What each peer port answers to the click-time probe right now. */
@@ -36,8 +42,22 @@ function installFakeDaemon(state: FakeDaemon): void {
     const headers = new Headers(init?.headers);
     const companion = headers.get("X-DeepPairing-Companion") === state.companionToken;
     let body: unknown = {};
-    if (url.pathname === "/api/projects") body = { projects: state.projects };
-    else if (url.pathname === "/api/inbox") {
+    if (url.pathname === "/api/projects") {
+      const held = state.heldProjects;
+      if (held) {
+        return new Promise<Response>((resolve) => {
+          held.push({
+            query: url.search,
+            signal: init?.signal,
+            release: (projects) => resolve(Response.json({ projects })),
+          });
+        });
+      }
+      if (state.projectResponse) {
+        return Response.json(state.projectResponse.body, { status: state.projectResponse.status });
+      }
+      body = { projects: state.projects };
+    } else if (url.pathname === "/api/inbox") {
       body = companion
         ? { scope: "full", ...state.inbox }
         : { scope: "counts", generatedAt: state.inbox.generatedAt, totals: state.inbox.totals };
@@ -169,11 +189,11 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     expect(unverified.getAttribute("data-dest")).toBe("unverified");
     expect(within(unverified).getByText(/its daemon can't confirm a direct link/)).toBeInTheDocument();
 
-    const offline = within(panel).getByRole("region", { name: "Offline projects" });
+    const offline = within(panel).getByRole("region", { name: "Unreachable projects" });
     const off = within(offline).getByTestId("inbox-row");
     expect(off.tagName).toBe("DIV");
     expect(off.getAttribute("aria-disabled")).toBe("true");
-    expect(within(off).getByText(/nothing is serving docs-site right now/)).toBeInTheDocument();
+    expect(within(off).getByText(/Couldn't reach docs-site. Refresh to retry/)).toBeInTheDocument();
 
     expect(screen.getByTestId("inbox-waiting-on-agents").textContent).toMatch(/2 questions you asked are waiting on agents/);
     // The project list stays below.
@@ -212,7 +232,7 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     await userEvent.click(screen.getByTestId("project-switcher"));
     await waitFor(() => expect(screen.queryByTestId("inbox-count")).not.toBeInTheDocument());
     expect(await screen.findByTestId("inbox-empty")).toHaveTextContent("Nothing needs you");
-    expect(screen.getByTestId("inbox-empty")).toHaveTextContent("3 projects, 4 sessions checked · 1 offline");
+    expect(screen.getByTestId("inbox-empty")).toHaveTextContent("3 projects, 4 sessions checked · 1 unreachable");
     // The open read bypassed the caches.
     expect(daemon.calls).toContain("/api/inbox?fresh=1");
   });
@@ -236,6 +256,118 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     expect(screen.queryByTestId("inbox-count")).not.toBeInTheDocument();
   });
 
+  it("carries the chosen project's identity in case its port changes hands", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign, search: "" });
+    render(<ProjectSwitcher />);
+    await userEvent.click(await screen.findByTestId("project-switcher"));
+    const list = within(await screen.findByTestId("inbox-projects"));
+    const peer = list.getByRole("button", { name: /billing-api/ });
+    await waitFor(() => expect(peer).toBeEnabled());
+    await userEvent.click(peer);
+    expect(assign).toHaveBeenCalledExactlyOnceWith("http://localhost:29002/?project=bbbb0002");
+  });
+
+  it("keeps a manual project refresh ahead of a slow cached poll", async () => {
+    daemon.inbox = inboxOf([item({ artifactId: "remote" })]);
+    const held: NonNullable<FakeDaemon["heldProjects"]> = [];
+    daemon.heldProjects = held;
+    const freshPeer = { ...projects[1], label: "New billing daemon", port: 29003 };
+    render(<ProjectSwitcher />);
+    await userEvent.click(await screen.findByTestId("project-switcher"));
+    expect(held.map((request) => request.query)).toEqual(["", "?fresh=1"]);
+    expect(held[0]!.signal?.aborted).toBe(true);
+
+    // A catch-up poll must also leave the fresh response in charge.
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(held).toHaveLength(2);
+    await act(async () => held[1]!.release([projects[0]!, freshPeer]));
+    const list = within(screen.getByTestId("inbox-projects"));
+    expect(list.getByRole("button", { name: /New billing daemon/ })).toBeInTheDocument();
+
+    // The mock still responds to the aborted poll, as a response racing
+    // cancellation could have already started arriving.
+    await act(async () => held[0]!.release(projects));
+    expect(list.getByRole("button", { name: /New billing daemon/ })).toBeInTheDocument();
+    expect(list.queryByRole("button", { name: /billing-api/ })).not.toBeInTheDocument();
+  });
+
+  it.each([503, 200])("keeps refresh available after an unusable project response (%s)", async (status) => {
+    render(<ProjectSwitcher />);
+    await userEvent.click(await screen.findByTestId("project-switcher"));
+    const list = within(await screen.findByTestId("inbox-projects"));
+    expect(list.getByRole("button", { name: /billing-api/ })).toBeInTheDocument();
+
+    const unexpected = { ...projects[1], label: "Unexpected project", port: 29003 };
+    daemon.projectResponse = {
+      status,
+      body: { projects: status === 503 ? [unexpected] : [unexpected, { ...projects[0], port: "29001" }] },
+    };
+    await userEvent.click(screen.getByTestId("inbox-refresh"));
+    expect(await screen.findByText("Couldn’t refresh projects.")).toBeInTheDocument();
+    expect(screen.getByTestId("inbox-dialog")).toBeInTheDocument();
+    expect(screen.queryByTestId("inbox-projects")).not.toBeInTheDocument();
+
+    daemon.projectResponse = undefined;
+    await userEvent.click(screen.getByTestId("inbox-refresh"));
+    expect(within(await screen.findByTestId("inbox-projects")).getByRole("button", { name: /billing-api/ })).toBeInTheDocument();
+    expect(screen.queryByText("Couldn’t refresh projects.")).not.toBeInTheDocument();
+  });
+
+  it("keeps an open panel through a healthy self-only retry and hides it after closing", async () => {
+    daemon.projects = [projects[0]!];
+    daemon.projectResponse = { status: 503, body: { error: "unavailable" } };
+    render(<ProjectSwitcher />);
+    await userEvent.click(await screen.findByTestId("project-switcher"));
+    await screen.findByText("Couldn’t refresh projects.");
+
+    daemon.projectResponse = undefined;
+    await userEvent.click(screen.getByTestId("inbox-refresh"));
+    const list = within(await screen.findByTestId("inbox-projects"));
+    expect(list.getAllByRole("button")).toHaveLength(1);
+    expect(screen.getByTestId("inbox-dialog")).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("project-switcher"));
+    expect(screen.queryByTestId("project-switcher")).not.toBeInTheDocument();
+  });
+
+  it("disables stale targets during a fresh read and allows retry after a stalled request", async () => {
+    vi.useFakeTimers();
+    render(<ProjectSwitcher />);
+    await act(async () => {});
+    const held: NonNullable<FakeDaemon["heldProjects"]> = [];
+    daemon.heldProjects = held;
+    fireEvent.click(screen.getByTestId("project-switcher"));
+    const stale = within(screen.getByTestId("inbox-projects")).getByRole("button", { name: /billing-api/ });
+    expect(stale).toBeDisabled();
+
+    await act(async () => { vi.advanceTimersByTime(5_000); });
+    expect(held[0]!.signal?.aborted).toBe(true);
+    expect(screen.queryByTestId("inbox-projects")).not.toBeInTheDocument();
+    expect(screen.getByText("Couldn’t refresh projects.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry projects" }));
+    expect(held).toHaveLength(2);
+    await act(async () => held[1]!.release(projects));
+    expect(within(screen.getByTestId("inbox-projects")).getByRole("button", { name: /billing-api/ })).toBeEnabled();
+  });
+
+  it("drops the prior project response and cancels discovery on unmount", async () => {
+    daemon.inbox = inboxOf([item({ artifactId: "remote" })]);
+    const held: NonNullable<FakeDaemon["heldProjects"]> = [];
+    daemon.heldProjects = held;
+    const { rerender, unmount } = render(<ProjectSwitcher />);
+    expect(held).toHaveLength(1);
+    setCurrentHost("localhost:29003");
+    rerender(<ProjectSwitcher />);
+    expect(held).toHaveLength(2);
+    expect(held[0]!.signal?.aborted).toBe(true);
+    await act(async () => held[0]!.release(projects));
+    await userEvent.click(await screen.findByTestId("project-switcher"));
+    expect(screen.queryByTestId("inbox-projects")).not.toBeInTheDocument();
+    expect(held).toHaveLength(3);
+    unmount();
+    expect(held[2]!.signal?.aborted).toBe(true);
+  });
+
   it("a peer row checks first, then offers a real link the human opens (panel stays open)", async () => {
     daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision" })]);
     render(<ProjectSwitcher />);
@@ -252,6 +384,28 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
     expect(link).toHaveTextContent("Open in billing-api ↗");
+  });
+
+  it("a late refusal cannot disable the same peer after a completed refresh", async () => {
+    daemon.inbox = inboxOf([item({ artifactId: "dec_idem", type: "decision" })]);
+    daemon.heldVerifies = [];
+    render(<ProjectSwitcher />);
+    await screen.findByTestId("inbox-count");
+    await userEvent.click(screen.getByTestId("project-switcher"));
+    await userEvent.click(await screen.findByTestId("inbox-row"));
+    await waitFor(() => expect(daemon.heldVerifies).toHaveLength(1));
+
+    const before = useInboxStore.getState().generation;
+    await userEvent.click(screen.getByTestId("inbox-refresh"));
+    await waitFor(() => expect(useInboxStore.getState().generation).toBeGreaterThan(before));
+    await act(async () => daemon.heldVerifies![0]!.release(false));
+    expect(screen.queryByTestId("inbox-open-peer")).not.toBeInTheDocument();
+    const row = screen.getByTestId("inbox-row");
+    expect(row.getAttribute("data-dest")).toBe("peer");
+    await userEvent.click(row);
+    await waitFor(() => expect(daemon.heldVerifies).toHaveLength(2));
+    await act(async () => daemon.heldVerifies![1]!.release(true));
+    expect(await screen.findByTestId("inbox-open-peer")).toBeInTheDocument();
   });
 
   it("a refused peer row is disabled, then recovers on refresh", async () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hostForProject, useContextBankStore } from "../contextBank";
+import { hostForProject, targetForProject, useContextBankStore } from "../contextBank";
 
 interface HeldRequest {
   url: string;
@@ -77,6 +77,39 @@ describe("context bank refreshes", () => {
     expect(store().checkingProjects).toBe(false);
     expect(hostForProject(store().peers, projectRoot)).toBe("localhost:3902");
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not borrow another project's port and hash when roots differ by case", () => {
+    const sibling = { projectRoot: "/p/Beta", port: 3900, projectHash: "abcd1234" };
+    const wanted = { projectRoot: "/p/beta", port: 3901, projectHash: "dcba4321" };
+    expect(targetForProject([sibling, wanted], wanted.projectRoot)).toEqual({
+      host: "localhost:3901", projectHash: wanted.projectHash,
+    });
+    expect(targetForProject([sibling], wanted.projectRoot)).toBeNull();
+    const legacy = { projectRoot: "C:\\dev\\Beta", port: 3902 };
+    expect(hostForProject([legacy], "c:/dev/beta")).toBe("localhost:3902");
+    expect(hostForProject([legacy, { ...legacy, port: 3903 }], "c:/dev/beta")).toBeNull();
+  });
+
+  it("keeps valid and hashless peers and rejects malformed discovery rows", async () => {
+    const load = store().load();
+    (await nextRequest()).respond(newerBank);
+    (await nextRequest()).respond({
+      projects: [
+        { projectRoot, port: 1, projectHash: "abcd1234" },
+        { projectRoot: "/legacy", port: 65535 },
+        ...["ABCD1234", "abc", "", null].map((projectHash) => ({ projectRoot: "/invalid-hash", port: 3900, projectHash })),
+        { projectRoot: "", port: 3900 },
+        ...[0, 65536, 3900.5, Infinity, "3900"].map((port) => ({ projectRoot: "/invalid-port", port })),
+      ],
+    });
+    await load;
+
+    expect(store().peers).toEqual([
+      { projectRoot, port: 1, projectHash: "abcd1234" },
+      { projectRoot: "/legacy", port: 65535 },
+    ]);
+    expect(hostForProject(store().peers, projectRoot)).toBe("localhost:1");
   });
 
   it.each([200, 500])("ignores a superseded bank response with status %s", async (status) => {

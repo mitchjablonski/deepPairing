@@ -46940,11 +46940,11 @@ var MAX_PEER_COUNT = 1e6;
 function parsePeerCount(value) {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_PEER_COUNT ? value : void 0;
 }
-async function probeDaemonIdentity(port, timeoutMs = 1500) {
+async function probeDaemonIdentity(port, timeoutMs = 1500, host = "localhost") {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
+    const res = await fetch(`http://${host}:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;

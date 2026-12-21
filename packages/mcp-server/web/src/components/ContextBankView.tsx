@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useModal } from "../hooks/useModal";
 import { selectHydratedForBinding, useConnectionStore } from "../stores/connection";
-import { useContextBankStore, hostForProject } from "../stores/contextBank";
+import { useContextBankStore, targetForProject } from "../stores/contextBank";
 import { useToastStore } from "../stores/toast";
 import { enterSessionReplay } from "../lib/session-replay";
 import {
@@ -10,7 +10,6 @@ import {
   displayCounts,
   groupBank,
   laneTags,
-  samePath,
   visibleDecisions,
   type BankOpenDecision,
   type BankRow,
@@ -298,11 +297,10 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
   const activeSessions = useConnectionStore((s) => s.activeSessions);
   const switchSession = useConnectionStore((s) => s.switchSession);
 
-  const isCurrentProject = samePath(session.projectRoot, currentProjectRoot);
-  // Only this project's live sessions have a name here: daemons keep names in
-  // memory, and session ids can repeat across projects. The root must match
-  // exactly, because samePath ignores case and Linux folders don't.
-  const liveLabel = session.projectRoot === currentProjectRoot
+  // Session ids can repeat across projects. Use the exact root that defines
+  // daemon identity for local actions and labels, including case.
+  const isCurrentProject = session.projectRoot === currentProjectRoot;
+  const liveLabel = isCurrentProject
     ? activeSessions.find((s) => s.sessionId === session.sessionId && s.live !== false)?.label?.trim()
     : undefined;
   const workerName = liveLabel && liveLabel !== session.sessionId ? liveLabel : null;
@@ -317,8 +315,8 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
 
   const switchToProject = () => {
     const { peers, checkingProjects } = useContextBankStore.getState();
-    const host = hostForProject(peers, session.projectRoot);
-    if (!host) {
+    const target = targetForProject(peers, session.projectRoot);
+    if (!target) {
       if (checkingProjects) {
         useToastStore.getState().push({
           kind: "info",
@@ -334,10 +332,10 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
       });
       return;
     }
-    // The client already honours ?session=<id>, so land on the right project
-    // AND the right thread in one navigation.
+    // The destination checks the project hash before resolving the session.
     if (typeof window !== "undefined") {
-      window.location.assign(`http://${host}/?session=${encodeURIComponent(session.sessionId)}`);
+      const project = target.projectHash ? `&project=${target.projectHash}` : "";
+      window.location.assign(`http://${target.host}/?session=${encodeURIComponent(session.sessionId)}${project}`);
     }
   };
 

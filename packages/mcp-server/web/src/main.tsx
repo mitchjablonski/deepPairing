@@ -12,7 +12,7 @@ import { useToastStore } from "./stores/toast";
 // auto-reload once (loop-guarded) so the tab picks up the fresh index.html.
 installPreloadErrorRecovery();
 
-// #848 — an inbox link to another project carries `project=<hash>`. If this
+// #848 — a link to another project carries `project=<hash>`. If this
 // daemon serves a DIFFERENT project (the port changed hands between the sweep
 // and the click), drop the session/artifact ids before anything binds them,
 // and say so. Runs before the first render, so no deep link resolves first.
@@ -29,7 +29,7 @@ try {
       useToastStore.getState().push({
         kind: "info",
         title: "This port now serves a different project",
-        body: "The inbox link pointed at a project that is no longer running here. Showing this project instead; reopen the inbox to find the item.",
+        body: "The selected project is no longer here. Refresh the project list to find it again.",
       });
     }
   }

@@ -174,7 +174,11 @@ export function isGuardedDeepLinkTarget(identity: DaemonIdentity | null, expecte
  *  the token is delivered via the file-system permission boundary, not over HTTP).
  *  This probe is only for "is something there + what project does it serve", plus
  *  the peer's own waiting counts for the project switcher. */
-export async function probeDaemonIdentity(port: number, timeoutMs = 1500): Promise<DaemonIdentity | null> {
+export async function probeDaemonIdentity(
+  port: number,
+  timeoutMs = 1500,
+  host: "localhost" | "127.0.0.1" = "localhost",
+): Promise<DaemonIdentity | null> {
   // #848 (Sol/Astra) — the timeout covers the WHOLE exchange, body parsing
   // included: a peer that sends headers and then stalls its body must not hold
   // a click or the whole Promise.all sweep past `timeoutMs`. Redirects are
@@ -182,7 +186,7 @@ export async function probeDaemonIdentity(port: number, timeoutMs = 1500): Promi
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`http://localhost:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
+    const res = await fetch(`http://${host}:${port}/api/daemon-info`, { signal: controller.signal, redirect: "manual" });
     if (!res.ok) return null;
     const data: any = await res.json();
     if (typeof data?.pid !== "number" || typeof data?.projectRoot !== "string") return null;

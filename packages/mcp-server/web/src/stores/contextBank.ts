@@ -21,6 +21,7 @@ import { useToastStore } from "./toast";
 interface PeerProject {
   projectRoot: string;
   port: number;
+  projectHash?: string;
 }
 
 interface CloseOutArgs {
@@ -117,11 +118,18 @@ export const useContextBankStore = create<ContextBankState>((set) => ({
     try {
       const res = await apiGet(`${base}/api/projects${query}`);
       if (res.ok) {
-        const data = (await res.json()) as { projects?: Array<{ projectRoot?: string; port?: number } | null> } | null;
+        const data = (await res.json()) as {
+          projects?: Array<{ projectRoot?: unknown; port?: unknown; projectHash?: unknown } | null>;
+        } | null;
         if (Array.isArray(data?.projects)) {
-          peers = data.projects
-            .filter((p): p is PeerProject => typeof p?.projectRoot === "string" && typeof p.port === "number")
-            .map((p) => ({ projectRoot: p.projectRoot, port: p.port }));
+          peers = data.projects.flatMap((peer) => {
+            if (typeof peer?.projectRoot !== "string" || !peer.projectRoot.trim() ||
+                typeof peer.port !== "number" || !Number.isInteger(peer.port) || peer.port < 1 || peer.port > 65535) return [];
+            const { projectRoot, port, projectHash } = peer;
+            if (!Object.hasOwn(peer, "projectHash")) return [{ projectRoot, port }];
+            if (typeof projectHash !== "string" || !/^[0-9a-f]{8}$/.test(projectHash)) return [];
+            return [{ projectRoot, port, projectHash }];
+          });
         }
       }
     } catch {
@@ -216,8 +224,19 @@ export const useContextBankStore = create<ContextBankState>((set) => ({
   },
 }));
 
+export function targetForProject(peers: PeerProject[], projectRoot: string): { host: string; projectHash: string | undefined } | null {
+  // Match the root used to compute the project hash. Folding case first
+  // could send both the port and the hash of a different project.
+  let match = peers.find((p) => p.projectRoot === projectRoot);
+  if (!match && /^(?:[a-z]:[\\/]|\\\\)/i.test(projectRoot)) {
+    // Only tolerate spelling differences for a single legacy Windows peer.
+    const candidates = peers.filter((p) => samePath(p.projectRoot, projectRoot));
+    if (candidates.length === 1 && !candidates[0]!.projectHash) match = candidates[0];
+  }
+  return match ? { host: `localhost:${match.port}`, projectHash: match.projectHash } : null;
+}
+
 /** "localhost:PORT" for a registered project with a LIVE daemon, else null. */
 export function hostForProject(peers: PeerProject[], projectRoot: string): string | null {
-  const match = peers.find((p) => samePath(p.projectRoot, projectRoot));
-  return match ? `localhost:${match.port}` : null;
+  return targetForProject(peers, projectRoot)?.host ?? null;
 }

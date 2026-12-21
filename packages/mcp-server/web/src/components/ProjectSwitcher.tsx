@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiBase, getCurrentHost } from "../lib/api";
 import { useConnectionStore } from "../stores/connection";
 import { useArtifactStore, scopedVisibleArtifacts } from "../stores/artifact";
@@ -28,15 +28,45 @@ interface DiscoveredProject {
   port: number;
   label: string;
   isSelf: boolean;
-  pendingCount?: number;
+}
+
+interface DiscoverySource {
+  base: string;
+  projectHash: string | null;
+}
+
+interface ProjectDiscovery {
+  source: DiscoverySource;
+  projects: DiscoveredProject[];
+  failed: boolean;
+}
+
+const PROJECT_DISCOVERY_TIMEOUT_MS = 5_000;
+
+function isDiscoveredProject(row: unknown): row is DiscoveredProject {
+  if (!row || typeof row !== "object") return false;
+  const project = row as Partial<DiscoveredProject>;
+  return typeof project.projectRoot === "string" && project.projectRoot.length > 0 &&
+    typeof project.projectHash === "string" && /^[0-9a-f]{8}$/.test(project.projectHash) &&
+    typeof project.label === "string" && project.label.length > 0 &&
+    typeof project.port === "number" && Number.isInteger(project.port) && project.port > 0 && project.port <= 65535 &&
+    typeof project.isSelf === "boolean";
 }
 
 export function ProjectSwitcher() {
-  const [projects, setProjects] = useState<DiscoveredProject[]>([]);
+  const [discovery, setDiscovery] = useState<ProjectDiscovery | null>(null);
+  const projectsRequest = useRef<AbortController | null>(null);
+  const [refreshingSource, setRefreshingSource] = useState<DiscoverySource | null>(null);
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const switchProject = useConnectionStore((s) => s.switchProject);
   const projectHash = useConnectionStore((s) => s.projectHash);
+  const base = apiBase();
+  const source = useMemo(() => ({ base, projectHash }), [base, projectHash]);
+  const currentDiscovery = discovery?.source === source ? discovery : null;
+  const projects = currentDiscovery?.projects ?? [];
+  const projectsFailed = currentDiscovery?.failed === true;
+  const projectsRefreshing = refreshingSource === source;
   const inbox = useInboxStore((s) => s.inbox);
   const inboxLoading = useInboxStore((s) => s.loading);
   const inboxError = useInboxStore((s) => s.error);
@@ -54,49 +84,69 @@ export function ProjectSwitcher() {
     return keys;
   }, [artifacts]);
 
-  const refresh = (fresh = false) => {
-    // D6 (P3) — the dropdown-open refresh bypasses the sweep cache so the
-    // list the user is about to read is actually current; the background
-    // poll rides the cache.
-    fetch(`${apiBase()}/api/projects${fresh ? "?fresh=1" : ""}`)
-      .then((r) => r.json())
-      .then((d) => {
-        const next: DiscoveredProject[] = Array.isArray(d?.projects) ? d.projects : [];
-        // PF3 (verified) — equality bail on the fields this component
-        // renders, so a 30s poll with no change doesn't re-render.
-        setProjects((prev) => {
-          const same =
-            prev.length === next.length &&
-            prev.every((p, i) => {
-              const n = next[i];
-              return (
-                n &&
-                p.port === n.port &&
-                p.label === n.label &&
-                p.projectRoot === n.projectRoot &&
-                p.projectHash === n.projectHash &&
-                p.isSelf === n.isSelf
-              );
-            });
-          return same ? prev : next;
-        });
-      })
-      .catch(() => {});
+  const refresh = useCallback(async (fresh = false) => {
     void loadInbox({ fresh });
-  };
+    // A fresh read supersedes a cached poll. Background polls share the
+    // in-flight read so they cannot replace a pending fresh result.
+    if (projectsRequest.current && !fresh) return;
+    projectsRequest.current?.abort();
+    const request = new AbortController();
+    projectsRequest.current = request;
+    if (fresh) setRefreshingSource(source);
+    const isCurrent = () => projectsRequest.current === request && apiBase() === source.base &&
+      useConnectionStore.getState().projectHash === source.projectHash;
+    const fail = () => {
+      if (isCurrent()) setDiscovery({ source, projects: [], failed: true });
+    };
+    const finish = () => {
+      if (projectsRequest.current !== request) return;
+      projectsRequest.current = null;
+      if (fresh) setRefreshingSource(null);
+    };
+    const deadline = setTimeout(() => {
+      fail();
+      finish();
+      request.abort();
+    }, PROJECT_DISCOVERY_TIMEOUT_MS);
+    request.signal.addEventListener("abort", () => clearTimeout(deadline), { once: true });
+    try {
+      const response = await fetch(`${source.base}/api/projects${fresh ? "?fresh=1" : ""}`, { signal: request.signal });
+      if (!response.ok) throw new Error("Project discovery request failed");
+      const data: { projects?: unknown } | null = await response.json();
+      const next = data?.projects;
+      if (!Array.isArray(next) || !next.every(isDiscoveredProject) ||
+          new Set(next.map((project) => project.port)).size !== next.length) {
+        throw new Error("Unreadable project discovery response");
+      }
+      if (!isCurrent()) return;
+      setDiscovery((prev) => {
+        const same = prev?.source === source && !prev.failed &&
+          prev.projects.length === next.length && prev.projects.every((p, i) => {
+            const n = next[i]!;
+            return p.port === n.port && p.label === n.label && p.projectRoot === n.projectRoot &&
+              p.projectHash === n.projectHash && p.isSelf === n.isSelf;
+          });
+        return same ? prev : { source, projects: next, failed: false };
+      });
+    } catch {
+      fail();
+    } finally {
+      clearTimeout(deadline);
+      finish();
+    }
+  }, [source, loadInbox]);
 
   useEffect(() => {
-    refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount read
-  }, []);
+    void refresh();
+    return () => {
+      projectsRequest.current?.abort();
+      projectsRequest.current = null;
+    };
+  }, [refresh]);
   // B1 — 30s background poll, paused while the tab is hidden (PP3). Both
   // endpoints are cached daemon-side for 35s and shared by every tab; a poll
   // after expiry costs one disk walk (#848 inbox-cost test).
   usePollingWhenVisible(refresh, 30000);
-  useEffect(() => {
-    if (open) refresh(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- open-edge refresh
-  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -112,11 +162,13 @@ export function ProjectSwitcher() {
     projects.find((p) => p.projectHash === projectHash);
 
   const choose = async (p: DiscoveredProject) => {
+    if (projectsFailed || projectsRefreshing || apiBase() !== base ||
+        useConnectionStore.getState().projectHash !== projectHash) return;
     setOpen(false);
-    if (`localhost:${p.port}` === currentHost) return;
+    if (p.isSelf || `localhost:${p.port}` === currentHost) return;
     setSwitching(true);
     try {
-      await switchProject(`localhost:${p.port}`);
+      await switchProject(`localhost:${p.port}`, p.projectHash);
     } finally {
       setSwitching(false);
     }
@@ -145,9 +197,8 @@ export function ProjectSwitcher() {
   const projectCount = actionableProjectCount(inbox, settledHere);
   const hasElsewhere = (inbox?.items ?? []).some((i) => !i.isSelf);
 
-  // Only worth the chrome when there is somewhere else to look: another live
-  // project, or another (even offline) project with items waiting.
-  if (projects.length <= 1 && !hasElsewhere) return null;
+  // Keep an open panel and its refresh control available through list changes.
+  if (!open && projects.length <= 1 && !hasElsewhere && !projectsFailed) return null;
 
   const countLabel = `${count} item${count === 1 ? "" : "s"} need${count === 1 ? "s" : ""} you across ${
     projectCount === null ? "your projects" : `${projectCount} project${projectCount === 1 ? "" : "s"}`
@@ -156,7 +207,10 @@ export function ProjectSwitcher() {
   return (
     <div className="relative shrink-0">
       <button
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open) void refresh(true);
+          setOpen(!open);
+        }}
         disabled={switching}
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -206,10 +260,18 @@ export function ProjectSwitcher() {
               loadedAt={loadedAt}
               loading={inboxLoading}
               error={inboxError}
-              onRefresh={() => refresh(true)}
+              onRefresh={() => void refresh(true)}
               onOpenHere={openHere}
               onNavigate={() => setOpen(false)}
             />
+            {projectsFailed && (
+              <div className="px-3 py-2 text-2xs text-accent-red border-t border-border-default">
+                <span role="status">Couldn’t refresh projects.</span>{" "}
+                <button type="button" onClick={() => void refresh(true)} disabled={projectsRefreshing} className="underline">
+                  Retry projects
+                </button>
+              </div>
+            )}
             {projects.length > 0 && (
               <div className="border-t border-border-default" data-testid="inbox-projects">
                 <div className="px-3 pt-1.5 pb-1 text-[9px] font-semibold text-text-muted uppercase tracking-wide">
@@ -221,7 +283,8 @@ export function ProjectSwitcher() {
                     <button
                       key={p.port}
                       onClick={() => choose(p)}
-                      className={`w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors ${
+                      disabled={projectsRefreshing}
+                      className={`w-full flex items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors disabled:opacity-50 ${
                         isCurrent ? "bg-surface-hover text-text-primary" : "text-text-secondary hover:bg-surface-hover/60"
                       }`}
                       title={p.projectRoot}

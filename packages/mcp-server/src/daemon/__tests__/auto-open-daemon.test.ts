@@ -298,7 +298,12 @@ describe("#871 — the companion opens on a project's first start only", () => {
     const request: typeof fetch = async (input, init) => {
       const req = new Request(input, init);
       const url = new URL(req.url);
-      const target = url.protocol === "http:" && url.hostname === "localhost" ? live.get(Number(url.port)) : undefined;
+      // Discovery calls the bound IPv4 listener. Browser links and their
+      // verification still use localhost.
+      const identityProbe = url.hostname === "127.0.0.1" && url.pathname === "/api/daemon-info" && req.method === "GET";
+      const target = url.protocol === "http:" && (url.hostname === "localhost" || identityProbe)
+        ? live.get(Number(url.port))
+        : undefined;
       return target ? target.app.request(req) : new Response(null, { status: 503 });
     };
     const transport = vi.spyOn(globalThis, "fetch").mockImplementation(request);

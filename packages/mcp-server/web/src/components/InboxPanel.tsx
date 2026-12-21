@@ -14,13 +14,12 @@ import {
 /**
  * #848 — the cross-project inbox, variant A: the project switcher's dropdown
  * leads with everything waiting on you, grouped "Decisions and approvals" /
- * "Review when you can" / "Offline projects", with the project list below.
+ * "Review when you can" / "Unreachable projects", with the project list below.
  *
  * Honest labels (attentionCopy.ts contract, Sol #620): the "blocking" tier is
  * inferred from the artifact TYPE, not from proof that an agent is stopped and
  * waiting, so the group is named for what the items are, not for a wait we
- * can't see. An offline row says nothing is serving it, without prescribing a
- * client (a standalone review has no Claude Code to start).
+ * can't see. A missed probe cannot distinguish a slow peer from a stopped one.
  *
  * Every string here (titles, project and session names, worker labels) is
  * rendered as React TEXT — it comes from other projects' files.
@@ -100,8 +99,6 @@ function Row({
     const d = cur ? inboxDestination(cur) : null;
     return st.destinations[rowKey]?.since === e && d?.kind === "peer" && d.href === href;
   };
-  const generationRef = useRef(generation);
-  generationRef.current = generation;
   const [checking, setChecking] = useState<number | null>(null);
   const [refused, setRefused] = useState<{ epoch: number; generation: number } | null>(null);
   // The click-time check said yes: an explicit link the human clicks THEMSELF
@@ -178,7 +175,7 @@ function Row({
           ? isRefused
             ? `Couldn't confirm ${item.projectName} still runs there. Refresh to retry, or open its companion to act`
             : `Open ${item.projectName}'s companion to act; its daemon can't confirm a direct link`
-          : `Offline: nothing is serving ${item.projectName} right now; act on it once its companion is running again`;
+          : `Couldn't reach ${item.projectName}. Refresh to retry or open its companion.`;
 
   const inner = (
     <>
@@ -335,7 +332,9 @@ function Row({
       focusLinkRef.current = typeof document !== "undefined" && document.activeElement === buttonRef.current && buttonRef.current !== null;
       setVerified({ epoch: started, href, at: Date.now() });
     } else {
-      setRefused({ epoch: started, generation: generationRef.current });
+      // A slow refusal belongs to the read that started the check. A refresh
+      // during the probe already gave the user a new opportunity to retry.
+      setRefused({ epoch: started, generation });
     }
   };
   return (
@@ -521,7 +520,7 @@ export function InboxPanel({
               <div className="text-2xs text-text-muted mt-1">
                 {t.projectsChecked} project{t.projectsChecked === 1 ? "" : "s"}, {t.sessionsChecked} session
                 {t.sessionsChecked === 1 ? "" : "s"} checked
-                {t.offlineProjects > 0 ? ` · ${t.offlineProjects} offline` : ""}
+                {t.offlineProjects > 0 ? ` · ${t.offlineProjects} unreachable` : ""}
               </div>
             )}
           </div>
@@ -529,7 +528,7 @@ export function InboxPanel({
           <>
             <Group title="Decisions and approvals" items={groups.blocking} now={now} onOpenHere={onOpenHere} onNavigate={onNavigate} />
             <Group title="Review when you can" items={groups.review} now={now} onOpenHere={onOpenHere} onNavigate={onNavigate} />
-            <Group title="Offline projects" items={groups.offline} now={now} onOpenHere={onOpenHere} onNavigate={onNavigate} />
+            <Group title="Unreachable projects" items={groups.offline} now={now} onOpenHere={onOpenHere} onNavigate={onNavigate} />
             {inbox?.truncated ? (
               <div className="px-3 py-1 text-2xs text-text-muted italic">
                 {inbox.truncated} more not listed. Open a project to see all of its items.
