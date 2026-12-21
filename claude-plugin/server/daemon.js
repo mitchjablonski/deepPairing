@@ -32050,17 +32050,18 @@ var FileStore = class _FileStore {
   static salvageRecord = salvageRecord;
   /** Load a JSON file with graceful error handling and best-effort backup. */
   loadJsonFile(filePath, fallback, options) {
+    const trackComments = !options?.readOnly && !this.snapshotOnly && path20.basename(filePath) === "comments.json";
+    let commentBytes;
     let bytes2;
     try {
       if (!fs19.existsSync(filePath)) {
         return fallback;
       }
-      bytes2 = fs19.readFileSync(filePath, "utf-8");
+      if (trackComments) commentBytes = fs19.readFileSync(filePath);
+      bytes2 = commentBytes?.toString("utf8") ?? fs19.readFileSync(filePath, "utf-8");
       if (!options?.readOnly) this.observedRecordFiles.add(path20.basename(filePath));
       const raw2 = JSON.parse(bytes2);
-      if (!options?.readOnly && path20.basename(filePath) === "comments.json" && hasCommentIdentityDamage(raw2)) {
-        this.damagedCommentsAtLoad = bytes2;
-      }
+      if (commentBytes && hasCommentIdentityDamage(raw2)) this.damagedCommentsAtLoad = commentBytes;
       return raw2;
     } catch (err) {
       if (errorCode(err) === "ENOENT") {
@@ -32073,13 +32074,12 @@ var FileStore = class _FileStore {
       }
       console.error(`[deepPairing] Corrupted file ${filePath}: ${errorMessage(err)}`);
       if (this.snapshotOnly) return fallback;
-      if (err instanceof SyntaxError && path20.basename(filePath) === "comments.json") this.damagedCommentsAtLoad = bytes2;
+      if (trackComments) {
+        if (err instanceof SyntaxError) this.damagedCommentsAtLoad = commentBytes;
+        return fallback;
+      }
       try {
-        fs19.copyFileSync(
-          filePath,
-          filePath + ".corrupt",
-          path20.basename(filePath) === "comments.json" ? fs19.constants.COPYFILE_EXCL : 0
-        );
+        fs19.copyFileSync(filePath, filePath + ".corrupt");
         if (err instanceof SyntaxError && bytes2 !== void 0) this.backedUpCorruption[filePath] = bytes2;
       } catch {
       }
@@ -32088,8 +32088,36 @@ var FileStore = class _FileStore {
   }
   flushFailureLogged = false;
   flushRetryDelay = 100;
+  pendingCommentSaveFailure = false;
+  pendingCommentSaveFailureListeners = /* @__PURE__ */ new Set();
   reviewConflict = null;
   disposed = false;
+  hasPendingCommentSaveFailure() {
+    return this.pendingCommentSaveFailure;
+  }
+  onPendingCommentSaveFailureChange(listener) {
+    this.pendingCommentSaveFailureListeners.add(listener);
+    return () => {
+      this.pendingCommentSaveFailureListeners.delete(listener);
+    };
+  }
+  setPendingCommentSaveFailure(failed) {
+    if (this.disposed || this.pendingCommentSaveFailure === failed) return;
+    this.pendingCommentSaveFailure = failed;
+    for (const listener of [...this.pendingCommentSaveFailureListeners]) {
+      try {
+        listener(failed);
+      } catch {
+      }
+    }
+  }
+  hasUnflushedComments() {
+    try {
+      return JSON.stringify(this.comments) !== (this.recordBaselines["comments.json"] ?? "[]");
+    } catch {
+      return true;
+    }
+  }
   assertAuthorizationReadable() {
     if (this.reviewConflict) throw this.reviewConflict;
   }
@@ -32117,7 +32145,11 @@ var FileStore = class _FileStore {
       }
       this.flushTimer = null;
       if (retry) {
-        this.flushRetryDelay = Math.min(this.flushRetryDelay * 2, 2e3);
+        const maxDelay = 2e3;
+        this.flushRetryDelay = Math.min(this.flushRetryDelay * 2, maxDelay);
+        if (this.flushRetryDelay === maxDelay && !this.pendingCommentSaveFailure && this.hasUnflushedComments()) {
+          this.setPendingCommentSaveFailure(true);
+        }
         this.scheduleFlush(this.flushRetryDelay);
       }
     }, delay);
@@ -32155,22 +32187,52 @@ var FileStore = class _FileStore {
       return false;
     }
   }
-  /** Under the flush lock, before salvage or an id-keyed merge can lose a
-   * legacy rejection. Preserve the original first, then block posting across
-   * restarts before replacing comments. Neither failure may advance the save. */
-  commentsForRewrite(filePath, raw2, bytes2, omit2) {
-    if (!hasCommentIdentityDamage(raw2)) {
-      const rows = raw2;
-      return omit2 ? rows.filter((c) => !omit2(c)) : rows;
-    }
-    if (this.retirementFeedbackBlocked || bytes2 === void 0 || bytes2 !== this.damagedCommentsAtLoad) {
+  /** Preserve the exact cold snapshot and block posting before a rewrite. */
+  preserveDamagedComments(filePath, bytes2) {
+    const original = this.damagedCommentsAtLoad;
+    if (this.retirementFeedbackBlocked || !original || bytes2 !== original.toString("utf8") || !fs19.readFileSync(filePath).equals(original)) {
       throw new Error("Comment history changed or became unreadable since opening. Reopen the session before saving.");
     }
-    fs19.copyFileSync(filePath, `${filePath}.corrupt-${crypto7.randomUUID()}`, fs19.constants.COPYFILE_EXCL);
-    const floor = this.readFindingTriageFloor();
-    if (floor !== null) {
-      writeJsonAtomic(path20.join(this.sessionDir(), "finding-verdict-count.json"), { incomplete: true, priorCount: floor });
+    const digest2 = crypto7.createHash("sha256").update(original).digest("hex");
+    const firstBackup = `${filePath}.corrupt-${digest2}`;
+    for (const backup of [firstBackup, `${firstBackup}-recovery`]) {
+      if (!fs19.existsSync(backup)) {
+        try {
+          fs19.copyFileSync(filePath, backup, fs19.constants.COPYFILE_EXCL);
+        } catch (error51) {
+          if (errorCode(error51) !== "EEXIST") throw error51;
+        }
+      }
+      try {
+        if (!this.matchesCommentBackup(backup, original)) continue;
+      } catch {
+        continue;
+      }
+      const floor = this.readFindingTriageFloor();
+      if (floor !== null) {
+        writeJsonAtomic(path20.join(this.sessionDir(), "finding-verdict-count.json"), { incomplete: true, priorCount: floor });
+      }
+      if (!fs19.readFileSync(filePath).equals(original)) {
+        throw new Error("Comment history changed during recovery. Reopen the session before saving.");
+      }
+      return;
     }
+    throw new Error("Cannot verify the backups of the damaged comment history. The original was not replaced.");
+  }
+  matchesCommentBackup(backup, original) {
+    const entry = fs19.lstatSync(backup);
+    if (!entry.isFile() || entry.size !== original.length) return false;
+    const fd = fs19.openSync(backup, fs19.constants.O_RDONLY | (fs19.constants.O_NOFOLLOW ?? 0) | (fs19.constants.O_NONBLOCK ?? 0));
+    try {
+      const opened = fs19.fstatSync(fd);
+      if (!opened.isFile() || opened.size !== original.length) return false;
+      const bytes2 = Buffer.allocUnsafe(original.length);
+      return fs19.readSync(fd, bytes2, 0, bytes2.length, 0) === bytes2.length && bytes2.equals(original);
+    } finally {
+      fs19.closeSync(fd);
+    }
+  }
+  recoverCommentIds(raw2, omit2) {
     const ids = /* @__PURE__ */ new Set();
     const kept = [];
     for (const row of Array.isArray(raw2) ? raw2 : []) {
@@ -32183,6 +32245,14 @@ var FileStore = class _FileStore {
       }
     }
     return kept;
+  }
+  commentsForRewrite(filePath, raw2, bytes2, omit2) {
+    if (!hasCommentIdentityDamage(raw2)) {
+      const rows = raw2;
+      return omit2 ? rows.filter((c) => !omit2(c)) : rows;
+    }
+    this.preserveDamagedComments(filePath, bytes2);
+    return this.recoverCommentIds(raw2, omit2);
   }
   flushRecords(file2, local, key2, salvage, optional2 = false, merge2 = mergeSessionRecords) {
     const baseline = this.recordBaselines[file2] ?? "[]";
@@ -32239,6 +32309,18 @@ var FileStore = class _FileStore {
     delete this.backedUpCorruption[filePath];
     return merged;
   }
+  /** Report when this flush verified a durable comments snapshot. A clean
+   * skip cannot clear the warning, and transactions can still roll back. */
+  flushComments(label) {
+    const confirmsSave = this.pendingCommentSaveFailure && (this.retirementFeedbackBlocked || this.hasUnflushedComments());
+    this.comments = this.flushRecords(
+      "comments.json",
+      this.comments,
+      (comment) => comment.id,
+      (raw2) => _FileStore.salvageArray(label, raw2, "id")
+    );
+    return confirmsSave;
+  }
   flush(pageFeedback) {
     this.assertWritable();
     const reviewConflict = this.reviewConflict;
@@ -32278,12 +32360,7 @@ var FileStore = class _FileStore {
           });
         }
         attempt(() => {
-          this.comments = this.flushRecords(
-            "comments.json",
-            this.comments,
-            (r) => r.id,
-            (raw2) => _FileStore.salvageArray("comments.json (external)", raw2, "id")
-          );
+          if (this.flushComments("comments.json (external)")) this.setPendingCommentSaveFailure(false);
         });
         if (!artifactWriteBlocked) {
           attempt(() => {
@@ -32346,6 +32423,7 @@ var FileStore = class _FileStore {
       });
     } catch (error51) {
       if (error51 instanceof SessionReviewConflictError) this.reviewConflict = error51;
+      if (!isFileLockError(error51) && this.hasUnflushedComments()) this.setPendingCommentSaveFailure(true);
       throw error51;
     }
   }
@@ -32354,11 +32432,21 @@ var FileStore = class _FileStore {
   forceFlush(pageFeedback) {
     this.assertWritable();
     if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
+    const hadScheduledFlush = this.flushTimer !== null;
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
-    this.flush(pageFeedback);
+    try {
+      this.flush(pageFeedback);
+      this.flushRetryDelay = 100;
+    } catch (error51) {
+      if (hadScheduledFlush && isFileLockError(error51) && this.hasUnflushedComments()) {
+        if (pageFeedback) this.setPendingCommentSaveFailure(true);
+        else this.scheduleFlush();
+      }
+      throw error51;
+    }
   }
   /** Cancel any pending debounced flush WITHOUT writing — for teardown or
    *  session eviction, so a timer can't fire against a dir that's about to be
@@ -32366,6 +32454,7 @@ var FileStore = class _FileStore {
    *  pending write; the caller is disposing the store. Idempotent. */
   dispose() {
     this.disposed = true;
+    this.pendingCommentSaveFailureListeners.clear();
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
@@ -32692,12 +32781,7 @@ var FileStore = class _FileStore {
           if (!marker) marker = this.addComment({ id: markerId, artifactId: artifact.id, author: "agent", content: input.door === "withdraw" ? "Withdrawn." : `${disarmed ? "Un-armed" : input.mode === "obsolete" ? "Overcome by new information" : "Retracted"}: ${input.reason}` });
           markerAdded = !persistedCommentIds.has(marker.id) || this.unannouncedRetirements.get(transitionKey) === marker.id;
           if (markerAdded) pendingMarkerId = marker.id;
-          this.comments = this.flushRecords(
-            "comments.json",
-            this.comments,
-            (c) => c.id,
-            (raw2) => _FileStore.salvageArray("retirement comments", raw2, "id")
-          );
+          if (this.flushComments("retirement comments")) this.setPendingCommentSaveFailure(false);
         }
         const repaired = replay && (persistedArtifact?.status !== status || markerAdded || this.unannouncedRetirements.has(transitionKey));
         this.unannouncedRetirements.delete(transitionKey);
@@ -32988,10 +33072,11 @@ var FileStore = class _FileStore {
       this.assertWritable();
       if (this.disposed) throw new Error(`FileStore for session ${this.sessionId} is disposed`);
       const save2 = () => {
-        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, MergeableCommentFields);
+        const { merged, baseline, filePath, diskBytes, damagedBytes } = this.readDurableComments(true, MergeableCommentFields);
         if (merged.some((c) => c.id === comment.id)) {
           throw new Error("Finding verdict ID already exists. Refresh before trying again.");
         }
+        if (damagedBytes !== void 0) this.preserveDamagedComments(filePath, damagedBytes);
         const floor = this.readFindingTriageFloor();
         if (floor === null) {
           this.writeDurableComments([...merged, comment], filePath, diskBytes);
@@ -33123,23 +33208,49 @@ var FileStore = class _FileStore {
     try {
       diskBytes = fs19.readFileSync(filePath, "utf8");
     } catch (error51) {
+      if (forFindingWrite && this.damagedCommentsAtLoad && errorCode(error51) === "ENOENT") {
+        throw new Error("Comment history changed or became unreadable since opening. Reopen the session before saving.");
+      }
       if (errorCode(error51) !== "ENOENT" || !allowBuffered || this.observedRecordFiles.has(file2) && !forFindingWrite) throw error51;
     }
+    const knownDamage = diskBytes !== void 0 && diskBytes === this.damagedCommentsAtLoad?.toString("utf8");
+    const canRecover = forFindingWrite && knownDamage && !this.retirementFeedbackBlocked;
     const validate = (read) => {
       let raw2;
       try {
         return this.validateRetirementComments(raw2 = read(), fields);
       } catch (error51) {
-        const recoverable = diskBytes !== void 0 && diskBytes === this.damagedCommentsAtLoad;
-        if (!recoverable && !this.isMergeable(raw2)) this.retirementFeedbackBlocked = true;
+        if (!knownDamage && !this.isMergeable(raw2)) this.retirementFeedbackBlocked = true;
         throw error51;
       }
     };
-    const disk = validate(() => JSON.parse(diskBytes ?? "[]"));
-    const local = validate(() => this.comments);
-    const baseline = JSON.parse(this.recordBaselines[file2] ?? "[]");
-    const merged = this.validateRetirementComments(mergeSessionRecords(baseline, local, disk, (c) => c.id), fields);
-    return { disk, local, baseline, merged, filePath, diskBytes };
+    let recovering = false;
+    const disk = validate(() => {
+      let raw2;
+      try {
+        raw2 = JSON.parse(diskBytes ?? "[]");
+      } catch (error51) {
+        if (!canRecover || !(error51 instanceof SyntaxError)) throw error51;
+        recovering = true;
+        return [];
+      }
+      if (canRecover && Array.isArray(raw2) && hasCommentIdentityDamage(raw2)) {
+        const recovered = this.recoverCommentIds(raw2);
+        if (recovered.length === raw2.length) {
+          recovering = true;
+          return recovered;
+        }
+      }
+      return raw2;
+    });
+    const before = this.recordBaselines[file2] ?? "[]";
+    const baseline = JSON.parse(before);
+    const local = recovering ? this.comments : validate(() => this.comments);
+    if (recovering && JSON.stringify(local.slice(0, baseline.length)) !== before) {
+      throw new Error("Cannot recover damaged comment history over pending changes to earlier comments.");
+    }
+    const merged = this.validateRetirementComments(recovering ? [...disk, ...local.slice(baseline.length)] : mergeSessionRecords(baseline, local, disk, (c) => c.id), fields);
+    return { disk, local, baseline, merged, filePath, diskBytes, damagedBytes: recovering ? diskBytes : void 0 };
   }
   /** Validate the bound selection under the same lock used by disk writers. */
   preparePageRevisionFeedback(parentId, proof, create) {
@@ -33170,6 +33281,7 @@ var FileStore = class _FileStore {
     this.observedRecordFiles.add("comments.json");
     delete this.backedUpCorruption[filePath];
     if (clearRetirementBlock) this.retirementFeedbackBlocked = false;
+    this.setPendingCommentSaveFailure(false);
   }
   /** Keep the warm read unchanged until the exact acknowledgement is durable. */
   acknowledgePageRevisionFeedback(parentId, proof, verifyRevision) {
@@ -34067,6 +34179,7 @@ var FileStore = class _FileStore {
           };
           const decSnap = snapDisk("decisions.json");
           const cmtSnap = snapDisk("comments.json");
+          let commentsConfirmed = false;
           try {
             this.decisions = new Map(
               this.flushRecords(
@@ -34077,12 +34190,7 @@ var FileStore = class _FileStore {
               ).map((r) => [r.decisionId, r])
             );
             this.decisionRejectionCommitFault?.("after_decisions");
-            this.comments = this.flushRecords(
-              "comments.json",
-              this.comments,
-              (r) => r.id,
-              (raw2) => _FileStore.salvageArray("comments.json (external)", raw2, "id")
-            );
+            commentsConfirmed = this.flushComments("comments.json (external)");
             this.decisionRejectionCommitFault?.("after_comments");
             this.artifacts = this.flushRecords(
               "artifacts.json",
@@ -34103,6 +34211,7 @@ var FileStore = class _FileStore {
             }
             throw err;
           }
+          if (commentsConfirmed) this.setPendingCommentSaveFailure(false);
           try {
             this.planReviews = new Map(
               this.flushRecords(
@@ -49855,6 +49964,9 @@ function createActiveSessionRoutes(sessions, sessionMeta, daemonHash, activeSess
         ...meta3?.label ? { label: meta3.label } : {},
         project: meta3?.project ?? "",
         artifactCount: store.getArtifacts().length,
+        // A tab may comment on a sibling's card without subscribing to its
+        // socket. Let the existing session poll report that owner's save state.
+        ...store.hasPendingCommentSaveFailure() ? { commentsUnsaved: true } : {},
         // D8 (M8) — honest liveness. The data map deliberately retains
         // unregistered sessions (readable history); the UI needs to know
         // which still have a REGISTERED wrapper so dead sessions stop
@@ -53551,6 +53663,10 @@ function createDaemon(deps) {
     log2(`Creating session: ${sessionId}`);
     const store = new FileStore(projectRoot2, sessionId);
     sessions.set(sessionId, store);
+    store.onPendingCommentSaveFailureChange((unsaved) => {
+      if (disposed || sessions.get(sessionId) !== store) return;
+      broadcast(sessionId, { type: "comment_save_status", unsaved });
+    });
     if (!sessionId.startsWith("demo_")) reconcileAdmittedOperations(sessionId, store);
     if (!sessionId.startsWith("demo_")) {
       try {
@@ -53839,23 +53955,28 @@ function createDaemon(deps) {
     }
     return n;
   }
+  function localDaemonIdentity() {
+    return { pid: process.pid, projectRoot: projectRoot2, projectHash: daemonProjectHash, startedAt: startedAt2, version: version2, pendingCount: computeDaemonPendingCount(), deepLinkProjectGuard: true };
+  }
   app.get("/api/daemon-info", (c) => {
-    return c.json({ pid: process.pid, projectRoot: projectRoot2, projectHash: daemonProjectHash, startedAt: startedAt2, version: version2, pendingCount: computeDaemonPendingCount(), unansweredQuestionCount: computeDaemonUnansweredCount(), deepLinkProjectGuard: true });
+    return c.json({ ...localDaemonIdentity(), unansweredQuestionCount: computeDaemonUnansweredCount() });
   });
   const PROJECTS_SWEEP_TTL_MS = 35e3;
   let projectsSweepCache = null;
   let projectsSweepInFlight = null;
   async function readProjectsSweep(fresh) {
     const maxAge = fresh ? 2e3 : PROJECTS_SWEEP_TTL_MS;
-    if (projectsSweepCache && Date.now() - projectsSweepCache.at < maxAge) {
-      return projectsSweepCache.payload;
-    }
-    if (!projectsSweepInFlight) {
-      projectsSweepInFlight = sweepProjects().finally(() => {
+    let sweep = projectsSweepCache;
+    if (!sweep || Date.now() - sweep.at >= maxAge) {
+      projectsSweepInFlight ??= sweepProjects().finally(() => {
         projectsSweepInFlight = null;
       });
+      sweep = await projectsSweepInFlight;
     }
-    return projectsSweepInFlight;
+    if (sweep.payload.selfPort !== boundPort) {
+      sweep.payload = projectsPayload(sweep.payload.projects);
+    }
+    return sweep.payload;
   }
   app.get("/api/projects", async (c) => {
     const payload = await readProjectsSweep(c.req.query("fresh") === "1");
@@ -53882,8 +54003,7 @@ function createDaemon(deps) {
     const fresh = c.req.query("fresh") === "1";
     let peers = [];
     try {
-      const sweep = await readProjectsSweep(fresh);
-      peers = sweep.projects ?? [];
+      peers = (await readProjectsSweep(fresh)).projects;
     } catch (err) {
       log2(`[inbox] project sweep failed: ${err}`);
     }
@@ -53934,41 +54054,43 @@ function createDaemon(deps) {
     const verified = isGuardedDeepLinkTarget(identity, hash2);
     return c.json({ verified });
   });
+  function discoveredProject(port, identity, isSelf) {
+    const root = identity.projectRoot;
+    const segs = root.split(/[\\/]/).filter(Boolean);
+    const bank = summarizeProject(root);
+    return {
+      projectRoot: root,
+      projectHash: projectHashOf(root),
+      port,
+      label: segs[segs.length - 1] ?? root,
+      isSelf,
+      // An older peer may omit its pending count or version.
+      pendingCount: identity.pendingCount ?? 0,
+      ...typeof identity.version === "string" ? { version: identity.version } : {},
+      // Only advertise guarded deep links when the reported hash agrees.
+      ...isGuardedDeepLinkTarget(identity) ? { deepLinkProjectGuard: true } : {},
+      lastActivity: bank.lastActivity,
+      openDecisionCount: bank.openDecisionCount
+    };
+  }
+  function projectsPayload(entries) {
+    const projects = entries.filter((entry) => !entry.isSelf && entry.port !== boundPort);
+    if (boundPort) projects.push(discoveredProject(boundPort, localDaemonIdentity(), true));
+    projects.sort((a, b) => a.label.localeCompare(b.label) || a.port - b.port);
+    return { projects, selfPort: boundPort, selfHash: daemonProjectHash };
+  }
   async function sweepProjects() {
     const probes = [];
     for (let port = BASE_PORT; port < BASE_PORT + PORT_SPAN; port++) {
+      if (port === boundPort) continue;
       probes.push(probeDaemonIdentity(port, 300).then((identity) => ({ port, identity })));
     }
     const results = await Promise.all(probes);
-    const projects = results.filter((r) => r.identity !== null).map((r) => {
-      const identity = r.identity;
-      const root = identity.projectRoot;
-      const segs = root.split(/[\\/]/).filter(Boolean);
-      const bank = summarizeProject(root);
-      return {
-        projectRoot: root,
-        projectHash: projectHashOf(root),
-        port: r.port,
-        label: segs[segs.length - 1] ?? root,
-        isSelf: r.port === boundPort,
-        // MP1 — per-project "agent waiting" count (from each peer's
-        // /api/daemon-info). Drives the switcher badge + global indicator.
-        // #849 — probeDaemonIdentity validates + carries it; an older peer
-        // that omits it reads as 0.
-        pendingCount: identity.pendingCount ?? 0,
-        // #848 — the peer's SERVER_VERSION, so a link to an older daemon can
-        // skip views it does not have (focus view, ?artifact=). Optional.
-        ...typeof identity.version === "string" ? { version: identity.version } : {},
-        // #848 — guarded only when the peer's reported hash agrees with
-        // the hash of the root it reports (isGuardedDeepLinkTarget).
-        ...isGuardedDeepLinkTarget(identity) ? { deepLinkProjectGuard: true } : {},
-        lastActivity: bank.lastActivity,
-        openDecisionCount: bank.openDecisionCount
-      };
-    }).sort((a, b) => a.label.localeCompare(b.label));
-    const payload = { projects, selfPort: boundPort, selfHash: daemonProjectHash };
-    projectsSweepCache = { at: Date.now(), payload };
-    return payload;
+    const entries = results.flatMap(({ port, identity }) => identity ? [discoveredProject(port, identity, false)] : []);
+    const payload = projectsPayload(entries);
+    const sweep = { at: Date.now(), payload };
+    projectsSweepCache = sweep;
+    return sweep;
   }
   app.post("/api/evict", async (c) => {
     const confirmPid = c.req.header("X-DeepPairing-Confirm-Pid");
@@ -54244,6 +54366,7 @@ function createDaemon(deps) {
             projectRoot: projectRoot2,
             projectHash: daemonProjectHash,
             daemonStartedAt: startedAt2,
+            commentsUnsaved: store.hasPendingCommentSaveFailure(),
             ...presenceNonce ? { companionPresenceNonce: presenceNonce } : {}
           }));
         } catch (error51) {
