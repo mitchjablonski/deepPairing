@@ -7,9 +7,11 @@ placeholders, not observations or claims that the pilot has started.
 
 ## Approval record
 
-- Protocol commit and approved product release/commit (frozen: tag v0.1.84
-  at 238628ee1ba237b5f745431253d1f7b7cacb93d5; npm `deeppairing`,
-  `@deeppairing/mcp-server`, `@deeppairing/shared` at 0.1.84):
+- Approved protocol commit, product tag and full release commit:
+- Approved npm versions for `deeppairing`, `@deeppairing/mcp-server`
+  and `@deeppairing/shared`:
+- [Enrollment check](pilot-protocol.md#frozen-version) before the first
+  participant, including date, release match and any approved amendment:
 - Accepted plugin source commit(s) for the marketplace path:
 - How the standalone version is held during windows; npm releases checked:
 - Approved by/date; reference to #434 decision (no private details):
@@ -42,6 +44,9 @@ placeholders, not observations or claims that the pilot has started.
 - Employer-code restriction and not using share/post-pr (or the CLI's
   `export`/`post-pr-review`) on employer code unless normally permitted
   explained:
+- Linked worktrees, if applicable: inventory, snapshot and cleanup in both
+  the active worktree and main checkout explained. The plugin can install
+  its checkpoint hook even when attaching to an existing daemon.
 - Plugin path: `.deeppairing/hooks/checkpoint.mjs`, its row in
   `.claude/settings.local.json`, the `.gitignore` line and
   `.deeppairing/hooks-state.json` explained:
@@ -78,7 +83,9 @@ placeholders, not observations or claims that the pilot has started.
 - Random participant code; window start/end; product version and source
   commit:
 - Agent; agent version; install path (Claude Code plugin / standalone `npx`):
-- Standalone `--agent` value and instruction file written:
+- Standalone `--agent` value and instruction filename only:
+- Linked worktree involved (yes / no). Repeat the relevant inventory and
+  cleanup checks for each affected location using labels only:
 - Plugin footprint inventory before the pilot (existed / absent / n/a):
   `.deeppairing/`; `.deeppairing/preferences.json`;
   `.deeppairing/hooks/checkpoint.mjs`; `.gitignore` line;
@@ -93,7 +100,13 @@ placeholders, not observations or claims that the pilot has started.
 - Standalone footprint after the pilot (added / removed / left at
   participant's choice / could not isolate):
 - Newer npm release during this window: yes / no / unknown:
-- Launcher: deepPairing block command text or installed plugin version:
+- Standalone setup launcher (`deeppairing`) version used (or unknown / n/a):
+- Standalone task package (`@deeppairing/mcp-server`) pin in the instruction
+  block, guide header version and guide invocation pin (or unknown / n/a):
+- Installed plugin version, actual source commit and match to approved
+  revision (or unknown / n/a):
+- Version checks only record versions, revisions and match results.
+  Keep paths, command output, discovery files and tokens out of these notes.
 - Running daemon at first activation (`/api/daemon-info`): version;
   `projectRoot` matched yes / no; unverifiable:
 - Running daemon during use or at end interview (`/api/daemon-info`):
