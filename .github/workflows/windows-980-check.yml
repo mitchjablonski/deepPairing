@@ -1,0 +1,28 @@
+name: Windows peer comparison for 980
+on:
+  push:
+    branches: [codex/windows-980-check]
+permissions:
+  contents: read
+jobs:
+  paired:
+    if: github.repository == 'mitchjablonski/deepPairing'
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Compare the shipped daemon bundles with isolated synthetic projects
+        shell: pwsh
+        run: |
+          git worktree add --detach before ea0951c8ec646b6f864099d346ca1fb1d2f1c6f5
+          if ($LASTEXITCODE) { exit 1 }
+          git worktree add --detach after a2d6c71f35cb580ae2ca1d8c37482d5a7968789a
+          if ($LASTEXITCODE) { exit 1 }
+          node tools/windows-980-check.mjs
