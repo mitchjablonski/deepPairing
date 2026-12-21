@@ -169,9 +169,9 @@ test("one amber count; peer rows open the peer's focus view; answered items leav
   await expect(row(page, "dec_beta")).toHaveAttribute("data-dest", "peer");
   await expect(row(page, "plan_alpha")).toHaveAttribute("data-dest", "here");
   await expect(page.getByRole("region", { name: "Review when you can" }).getByTestId("inbox-row")).toHaveCount(1);
-  const offline = page.getByRole("region", { name: "Offline projects" });
+  const offline = page.getByRole("region", { name: "Unreachable projects" });
   await expect(offline.getByTestId("inbox-row")).toHaveAttribute("data-dest", "offline");
-  await expect(offline).toContainText("nothing is serving docs-site right now");
+  await expect(offline).toContainText("Couldn't reach docs-site. Refresh to retry");
   await shot(page, "inbox-dark-desktop.png");
 
   // 1. Answer the peer's decision in ITS tab, opened from the row — after the

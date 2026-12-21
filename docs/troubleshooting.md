@@ -185,8 +185,10 @@ Both are hard opt-outs: they win over any `DEEPPAIRING_AUTO_OPEN` value.
 3. Select the review. For another project, wait for the identity check and
    choose **Open in** followed by the project name. A saved session can open
    in read-only replay. To continue working, resume the original session.
-4. Items under **Offline projects** stay visible but can't open until that
-   project's daemon is running. Once it starts, choose **refresh** in the inbox.
+4. Items under **Unreachable projects** stay visible. The project's daemon
+   may be slow to respond or stopped. If it's running, wait a couple of
+   seconds and choose **refresh** in the inbox. If the project switcher is
+   hidden, open **My active threads** and choose **Refresh** there.
 
 `deeppairing doctor` shows the setting in each settings file and the current
 shell, plus this project's recorded auto-open state.

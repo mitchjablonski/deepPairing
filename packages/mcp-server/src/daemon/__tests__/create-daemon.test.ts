@@ -2560,8 +2560,10 @@ describe("#849 — the switcher's waiting count and the bank's needs-you count",
           openDecisionCount: 0,
         }],
       });
-      expect(probe).toHaveBeenCalledTimes(PORT_SPAN - 1);
-      expect(probe).not.toHaveBeenCalledWith(`http://localhost:${selfPort}/api/daemon-info`, expect.anything());
+      const targets = probe.mock.calls.map(([input]) => new URL(String(input)));
+      expect(targets).toHaveLength(PORT_SPAN - 1);
+      expect(targets.some((target) => Number(target.port) === selfPort)).toBe(false);
+      expect(new Set(targets.map((target) => target.hostname))).toEqual(new Set(["127.0.0.1"]));
     } finally {
       probe.mockRestore();
     }
@@ -2607,6 +2609,72 @@ describe("#849 — the switcher's waiting count and the bank's needs-you count",
       expect(await read()).toEqual(bound);
       expect(probe).toHaveBeenCalledTimes(2 * PORT_SPAN - 1);
     } finally {
+      probe.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("/api/projects joins an active refresh without weakening either cache window", async () => {
+    const { daemon } = makeDaemon();
+    const peer = makeDaemon();
+    const selfPort = BASE_PORT + PORT_SPAN - 1;
+    const peerPort = BASE_PORT;
+    const probesPerSweep = PORT_SPAN - 1;
+    daemon.setBoundPort(selfPort);
+
+    let peerListening = false;
+    let releasePeer!: () => void;
+    const peerResponse = new Promise<void>((resolve) => { releasePeer = resolve; });
+    const probe = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (!peerListening || Number(new URL(String(input)).port) !== peerPort) {
+        return new Response(null, { status: 503 });
+      }
+      await peerResponse;
+      return peer.daemon.app.request("/api/daemon-info");
+    });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const read = async (fresh = false) =>
+        (await daemon.app.request(fresh ? "/api/projects?fresh=1" : "/api/projects")).json();
+      const initial = await read();
+      expect(initial).toMatchObject({ selfPort, projects: [{ port: selfPort, isSelf: true }] });
+      expect(probe).toHaveBeenCalledTimes(probesPerSweep);
+
+      peerListening = true;
+      vi.setSystemTime(Date.now() + 1_999);
+      expect(await read(true)).toEqual(initial);
+      expect(probe).toHaveBeenCalledTimes(probesPerSweep);
+
+      vi.setSystemTime(Date.now() + 1);
+      const fresh = read(true);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(probe).toHaveBeenCalledTimes(2 * probesPerSweep);
+
+      let pollSettled = false;
+      const poll = read().then((result) => {
+        pollSettled = true;
+        return result;
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(pollSettled).toBe(false);
+      expect(probe).toHaveBeenCalledTimes(2 * probesPerSweep);
+
+      releasePeer();
+      const [updated, shared] = await Promise.all([fresh, poll]);
+      expect(updated.projects).toHaveLength(2);
+      expect(updated.projects).toContainEqual(expect.objectContaining({
+        port: peerPort, projectRoot: peer.tmpDir, isSelf: false,
+      }));
+      expect(shared).toEqual(updated);
+
+      vi.setSystemTime(Date.now() + 34_999);
+      expect(await read()).toEqual(updated);
+      expect(probe).toHaveBeenCalledTimes(2 * probesPerSweep);
+      vi.setSystemTime(Date.now() + 1);
+      expect(await read()).toEqual(updated);
+      expect(probe).toHaveBeenCalledTimes(3 * probesPerSweep);
+    } finally {
+      releasePeer();
       probe.mockRestore();
       vi.useRealTimers();
     }

@@ -908,8 +908,12 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     // drive-by page could force back-to-back 128-probe sweeps.
     const maxAge = fresh ? 2_000 : PROJECTS_SWEEP_TTL_MS;
     let sweep = projectsSweepCache;
-    if (!sweep || Date.now() - sweep.at >= maxAge) {
-      projectsSweepInFlight ??= sweepProjects().finally(() => {
+    // A poll arriving during an explicit refresh should share its result,
+    // even if the old sweep is still within the normal cache window.
+    if (projectsSweepInFlight) {
+      sweep = await projectsSweepInFlight;
+    } else if (!sweep || Date.now() - sweep.at >= maxAge) {
+      projectsSweepInFlight = sweepProjects().finally(() => {
         projectsSweepInFlight = null;
       });
       sweep = await projectsSweepInFlight;
@@ -1026,7 +1030,7 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     if (!Number.isInteger(port) || port < BASE_PORT || port >= BASE_PORT + PORT_SPAN || !/^[0-9a-f]{8}$/.test(hash)) {
       return c.json({ verified: false });
     }
-    const identity = await probeDaemonIdentity(port, 1500);
+    const identity = await probeDaemonIdentity(port, 1500, "127.0.0.1");
     const verified = isGuardedDeepLinkTarget(identity, hash);
     return c.json({ verified });
   });
@@ -1064,7 +1068,10 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     const probes: Array<Promise<{ port: number; identity: DaemonIdentity | null }>> = [];
     for (let port = BASE_PORT; port < BASE_PORT + PORT_SPAN; port++) {
       if (port === boundPort) continue;
-      probes.push(probeDaemonIdentity(port, 300).then((identity) => ({ port, identity })));
+      // Match the daemon listener (index.ts). Otherwise all 128 requests
+      // spend part of their 300 ms budget resolving localhost and potentially
+      // trying IPv6 before reaching the IPv4-only listener.
+      probes.push(probeDaemonIdentity(port, 300, "127.0.0.1").then((identity) => ({ port, identity })));
     }
     const results = await Promise.all(probes);
     const entries = results.flatMap(({ port, identity }) =>
