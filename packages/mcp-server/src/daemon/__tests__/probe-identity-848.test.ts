@@ -20,6 +20,7 @@ const HASH = projectHashOf(ROOT);
 const port = BASE_PORT + PORT_SPAN - 5;
 let mode: Mode = { kind: "info", body: {} };
 let server: http.Server;
+let lastIdentityHost: string | undefined;
 const pending = new Set<NodeJS.Timeout>();
 
 beforeAll(async () => {
@@ -28,6 +29,7 @@ beforeAll(async () => {
       res.writeHead(404).end();
       return;
     }
+    lastIdentityHost = req.headers.host;
     if (mode.kind === "redirect") {
       res.writeHead(302, { Location: "http://localhost:1/api/daemon-info" }).end();
       return;
@@ -135,7 +137,10 @@ describe("the sweep and the click-time check use the same rule", () => {
     const peer = sweep.projects.find((p) => p.port === port)!;
     expect(peer).toMatchObject({ projectRoot: ROOT, projectHash: HASH });
     expect(peer).not.toHaveProperty("deepLinkProjectGuard");
+    expect(lastIdentityHost).toBe(`127.0.0.1:${port}`);
     expect(await verify(d, HASH)).toEqual({ verified: false });
+    // Click verification must use the hostname in the actual inbox link.
+    expect(lastIdentityHost).toBe(`localhost:${port}`);
 
     mode = info();
     expect(await verify(d, HASH)).toEqual({ verified: true });

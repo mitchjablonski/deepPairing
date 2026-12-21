@@ -6,6 +6,7 @@ import { useContextBankStore } from "../../stores/contextBank";
 import { useConnectionStore } from "../../stores/connection";
 import { useToastStore } from "../../stores/toast";
 import type { BankOpenDecision, BankProject, BankSession, ContextBank } from "../../lib/bank";
+import { checkProjectParam } from "../../lib/inbox";
 
 const CURRENT = "/p/alpha";
 const OTHER = "/p/beta";
@@ -70,7 +71,7 @@ function bankOf(projects: BankProject[]): ContextBank {
 }
 
 /** A fake daemon: routes by URL, records every close-out POST it received. */
-function stubDaemon(bank: ContextBank, opts: { closeOutStatus?: number } = {}) {
+function stubDaemon(bank: ContextBank, opts: { closeOutStatus?: number; peerHash?: string } = {}) {
   const closeOuts: Array<{ url: string; body: unknown }> = [];
   vi.stubGlobal(
     "fetch",
@@ -81,7 +82,7 @@ function stubDaemon(bank: ContextBank, opts: { closeOutStatus?: number } = {}) {
       }
       if (url.includes("/api/projects")) {
         return new Response(
-          JSON.stringify({ projects: [{ projectRoot: OTHER, port: 3900 }] }),
+          JSON.stringify({ projects: [{ projectRoot: OTHER, port: 3900, projectHash: opts.peerHash }] }),
           { status: 200 },
         );
       }
@@ -405,15 +406,30 @@ describe("ContextBankView — decision triage", () => {
     expect(assign).toHaveBeenCalledExactlyOnceWith("http://localhost:3900/?session=s_beta");
   });
 
-  it("routes a cross-project switch at the owning daemon AND the right session", async () => {
-    stubDaemon(withDecision({ projectRoot: OTHER, projectName: "beta", sessionId: "s_beta" }));
+  it.each([
+    {
+      description: "guards the session link when a peer advertises its project hash",
+      opts: { peerHash: "abcd1234" },
+      search: "?session=s_beta&project=abcd1234",
+      portReuse: { mismatch: true, search: "" },
+    },
+    {
+      description: "keeps the original session link for a legacy hashless peer",
+      opts: {},
+      search: "?session=s_beta",
+      portReuse: null,
+    },
+  ])("$description", async ({ opts, search, portReuse }) => {
+    stubDaemon(withDecision({ projectRoot: OTHER, projectName: "beta", sessionId: "s_beta" }), opts);
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign, search: "" });
     render(<ContextBankView onClose={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: /replaced the session cache/ }));
     await waitFor(() => expect(useContextBankStore.getState().peers).toHaveLength(1));
     await userEvent.click(screen.getByRole("button", { name: "Switch to beta" }));
-    expect(assign).toHaveBeenCalledWith("http://localhost:3900/?session=s_beta");
+    expect(assign).toHaveBeenCalledExactlyOnceWith(`http://localhost:3900/${search}`);
+    const destination = new URL(assign.mock.calls[0]![0]);
+    expect(checkProjectParam(destination.search, "1234abcd")).toEqual(portReuse);
   });
 });
 

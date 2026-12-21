@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useModal } from "../hooks/useModal";
 import { selectHydratedForBinding, useConnectionStore } from "../stores/connection";
-import { useContextBankStore, hostForProject } from "../stores/contextBank";
+import { useContextBankStore, targetForProject } from "../stores/contextBank";
 import { useToastStore } from "../stores/toast";
 import { enterSessionReplay } from "../lib/session-replay";
 import {
@@ -317,8 +317,8 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
 
   const switchToProject = () => {
     const { peers, checkingProjects } = useContextBankStore.getState();
-    const host = hostForProject(peers, session.projectRoot);
-    if (!host) {
+    const target = targetForProject(peers, session.projectRoot);
+    if (!target) {
       if (checkingProjects) {
         useToastStore.getState().push({
           kind: "info",
@@ -334,10 +334,10 @@ function BankRowItem({ row, lane, currentProjectRoot, onClose }: RowProps) {
       });
       return;
     }
-    // The client already honours ?session=<id>, so land on the right project
-    // AND the right thread in one navigation.
+    // The destination checks the project hash before resolving the session.
     if (typeof window !== "undefined") {
-      window.location.assign(`http://${host}/?session=${encodeURIComponent(session.sessionId)}`);
+      const project = target.projectHash ? `&project=${target.projectHash}` : "";
+      window.location.assign(`http://${target.host}/?session=${encodeURIComponent(session.sessionId)}${project}`);
     }
   };
 

@@ -256,6 +256,18 @@ describe("ProjectSwitcher — the cross-project inbox", () => {
     expect(screen.queryByTestId("inbox-count")).not.toBeInTheDocument();
   });
 
+  it("carries the chosen project's identity in case its port changes hands", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign, search: "" });
+    render(<ProjectSwitcher />);
+    await userEvent.click(await screen.findByTestId("project-switcher"));
+    const list = within(await screen.findByTestId("inbox-projects"));
+    const peer = list.getByRole("button", { name: /billing-api/ });
+    await waitFor(() => expect(peer).toBeEnabled());
+    await userEvent.click(peer);
+    expect(assign).toHaveBeenCalledExactlyOnceWith("http://localhost:29002/?project=bbbb0002");
+  });
+
   it("keeps a manual project refresh ahead of a slow cached poll", async () => {
     daemon.inbox = inboxOf([item({ artifactId: "remote" })]);
     const held: NonNullable<FakeDaemon["heldProjects"]> = [];

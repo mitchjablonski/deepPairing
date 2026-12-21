@@ -186,7 +186,7 @@ interface ConnectionState {
    *  authoritative). Fire-and-forget callers (the 10s poll) ignore it. */
   refreshSessions: () => Promise<boolean>;
   /** MP1 — repoint the whole SPA at another project's daemon (host:port). */
-  switchProject: (host: string) => Promise<void>;
+  switchProject: (host: string, projectHash: string) => Promise<void>;
 }
 
 
@@ -1595,12 +1595,9 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         .catch(() => currentSource() && request < appliedCatalogRequest);
     },
 
-    // MP1 (multi-project spike) — repoint the entire SPA at another project's
-    // daemon (a different localhost port). Tears down the current connection,
-    // switches the shared base, re-seeds projectHash from the target daemon's
-    // /api/daemon-info, clears the artifact store, and reconnects. Cross-origin
-    // flows no longer exist post-D5 — this navigates instead.
-    switchProject: async (host: string) => {
+    // Carry the selected project's hash so a new occupant of the same port
+    // can report the mismatch on arrival (main.tsx).
+    switchProject: async (host: string, projectHash: string) => {
       // D5 — FULL NAVIGATION, not in-page repointing. The target daemon
       // serves its own HTML with ITS bearer token + projectHash injected.
       // The old in-page switch left the tab holding daemon A's token against
@@ -1608,7 +1605,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       // exposure D5 closes), and bearer-gated mutations were silently
       // 401ing already. Navigation makes every flow same-origin again.
       if (typeof window !== "undefined") {
-        window.location.assign(`http://${host}/`);
+        window.location.assign(`http://${host}/?project=${encodeURIComponent(projectHash)}`);
       }
     },
   };

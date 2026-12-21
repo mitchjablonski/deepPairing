@@ -79,6 +79,27 @@ describe("context bank refreshes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps valid and hashless peers and rejects malformed discovery rows", async () => {
+    const load = store().load();
+    (await nextRequest()).respond(newerBank);
+    (await nextRequest()).respond({
+      projects: [
+        { projectRoot, port: 1, projectHash: "abcd1234" },
+        { projectRoot: "/legacy", port: 65535 },
+        ...["ABCD1234", "abc", "", null].map((projectHash) => ({ projectRoot: "/invalid-hash", port: 3900, projectHash })),
+        { projectRoot: "", port: 3900 },
+        ...[0, 65536, 3900.5, Infinity, "3900"].map((port) => ({ projectRoot: "/invalid-port", port })),
+      ],
+    });
+    await load;
+
+    expect(store().peers).toEqual([
+      { projectRoot, port: 1, projectHash: "abcd1234" },
+      { projectRoot: "/legacy", port: 65535 },
+    ]);
+    expect(hostForProject(store().peers, projectRoot)).toBe("localhost:1");
+  });
+
   it.each([200, 500])("ignores a superseded bank response with status %s", async (status) => {
     const earlier = store().load();
     const firstBank = await nextRequest();

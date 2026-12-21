@@ -47,7 +47,7 @@ function isDiscoveredProject(row: unknown): row is DiscoveredProject {
   if (!row || typeof row !== "object") return false;
   const project = row as Partial<DiscoveredProject>;
   return typeof project.projectRoot === "string" && project.projectRoot.length > 0 &&
-    typeof project.projectHash === "string" && project.projectHash.length > 0 &&
+    typeof project.projectHash === "string" && /^[0-9a-f]{8}$/.test(project.projectHash) &&
     typeof project.label === "string" && project.label.length > 0 &&
     typeof project.port === "number" && Number.isInteger(project.port) && project.port > 0 && project.port <= 65535 &&
     typeof project.isSelf === "boolean";
@@ -168,7 +168,7 @@ export function ProjectSwitcher() {
     if (p.isSelf || `localhost:${p.port}` === currentHost) return;
     setSwitching(true);
     try {
-      await switchProject(`localhost:${p.port}`);
+      await switchProject(`localhost:${p.port}`, p.projectHash);
     } finally {
       setSwitching(false);
     }

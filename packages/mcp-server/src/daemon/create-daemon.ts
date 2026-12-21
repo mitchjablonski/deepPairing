@@ -1030,7 +1030,8 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
     if (!Number.isInteger(port) || port < BASE_PORT || port >= BASE_PORT + PORT_SPAN || !/^[0-9a-f]{8}$/.test(hash)) {
       return c.json({ verified: false });
     }
-    const identity = await probeDaemonIdentity(port, 1500, "127.0.0.1");
+    // Match the localhost URL the user will open, even on dual-stack hosts.
+    const identity = await probeDaemonIdentity(port, 1500);
     const verified = isGuardedDeepLinkTarget(identity, hash);
     return c.json({ verified });
   });
