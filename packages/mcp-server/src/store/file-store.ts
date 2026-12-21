@@ -855,7 +855,13 @@ export class FileStore implements IStore {
       }
       this.flushTimer = null;
       if (retry) {
-        this.flushRetryDelay = Math.min(this.flushRetryDelay * 2, 2000);
+        const maxDelay = 2000;
+        this.flushRetryDelay = Math.min(this.flushRetryDelay * 2, maxDelay);
+        // Do not interrupt someone over a brief lock wait. Once retries
+        // reach the backoff ceiling the lock may be stuck indefinitely.
+        if (this.flushRetryDelay === maxDelay && !this.pendingCommentSaveFailure && this.hasUnflushedComments()) {
+          this.setPendingCommentSaveFailure(true);
+        }
         this.scheduleFlush(this.flushRetryDelay);
       }
     }, delay);
@@ -1152,6 +1158,7 @@ export class FileStore implements IStore {
     }
     try {
       this.flush(pageFeedback);
+      this.flushRetryDelay = 100;
     } catch (error) {
       // Restore an interrupted comment save, but never retry a guarded page
       // revision through the ordinary timer without its feedback proof.

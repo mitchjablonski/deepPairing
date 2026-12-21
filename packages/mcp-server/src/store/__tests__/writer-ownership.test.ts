@@ -519,6 +519,29 @@ describe("writer-owned deltas", () => {
     }
   });
 
+  it("warns once when a lock stays busy through the backoff and clears on eventual persistence", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const writer = seed();
+      const changed = vi.fn();
+      writer.onPendingCommentSaveFailureChange(changed);
+      writer.addComment({ id: "note", artifactId: "a", author: "human", content: "Still waiting" });
+      fs.writeFileSync(file(".flush.lock"), "held");
+      vi.advanceTimersByTime(1_500);
+      expect(changed).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1_600 + 2_000);
+      expect(changed.mock.calls).toEqual([[true]]);
+      fs.unlinkSync(file(".flush.lock"));
+      vi.advanceTimersByTime(2_000);
+      expect(open().getComment("note")?.content).toBe("Still waiting");
+      expect(changed.mock.calls).toEqual([[true], [false]]);
+    } finally {
+      errors.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("does not turn a guarded page flush into a proof-free timer retry", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
