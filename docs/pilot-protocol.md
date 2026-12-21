@@ -19,68 +19,83 @@ comprehension. Participants must
 have permission to use the tool on the chosen project; synthetic or personal
 projects are acceptable and recorded as such. Do not solicit employer code.
 
-Any agent that v0.1.84 supports is in scope: Claude Code through the plugin,
-and Codex, Cursor, GitHub Copilot, OpenCode or another shell-capable agent
+The pilot covers agents supported by the approved release. Use Claude Code
+through the plugin and Codex, Cursor, GitHub Copilot, OpenCode or another shell-capable agent
 through the standalone command-line mode. Both paths use the local browser
 companion. No VS Code parity, pricing/incentives experiment, new integration,
 or telemetry work is part of this pilot.
 
 ### Frozen version
 
-The pilot freezes on release v0.1.84: tag `v0.1.84` at commit
-`238628ee1ba237b5f745431253d1f7b7cacb93d5`, and the npm packages
-`deeppairing`, `@deeppairing/mcp-server` and `@deeppairing/shared` at 0.1.84.
+Follow the [enrollment decision on #434](https://github.com/mitchjablonski/deepPairing/issues/434#issuecomment-7720296282).
+Before the first participant enrolls, Mitch confirms the then-current
+release against the approval record. Record its tag, full commit and exact
+versions of `deeppairing`, `@deeppairing/mcp-server` and `@deeppairing/shared`.
+If the current release differs from the one reviewed for approval, pause
+and reconcile the change with Mitch before enrollment. Hold the same
+release across the cohort. A later release does not move that pin.
+
+Below, `<version>` means the approved npm version without the tag's leading
+`v`. For example, [v0.1.91](https://github.com/mitchjablonski/deepPairing/releases/tag/v0.1.91)
+uses `0.1.91` at commit `97fe0bb00bbe6f03a7c84526bc919a8803601190`.
+That release illustrates the checks. The pilot version remains undecided
+until the approval and enrollment checks are complete.
 
 ### Install paths
 
-There are two tested install paths. Record which one each participant used.
+Recheck both install paths against the selected release before use. Record
+which one each participant used.
 
 - **Claude Code plugin.** The two commands in the README's
   [Get started section](../README.md#get-started): `/plugin marketplace add
   https://github.com/mitchjablonski/deepPairing`, then
   `/plugin install deeppairing@deeppairing`. The marketplace installs from the
-  repository's default branch, not from the tag. Record the installed plugin
-  version and its source commit. A source commit other than the tag commit is
-  a version difference: record it and judge it under the stopping rules below,
-  even if the version label still reads 0.1.84.
+  repository's default branch. Use the active installation's local records
+  to establish the installed plugin version and source commit. If the commit
+  is missing or uncertain, mark it unverifiable and pause. Neither a matching
+  label nor the current branch or tag proves which revision was installed.
+  Record any difference from the tag commit and apply the stopping rules.
 - **Standalone, for other agents.** From the project's working tree, run
-  `npx -y deeppairing@0.1.84 setup-agent --agent <name>`, where `<name>` is
-  `codex`, `cursor`, `copilot`, `opencode` or `generic`. Adding `--dry-run`
-  prints the change and writes nothing. The command adds a short marked block
+  `npx -y deeppairing@<version> setup-agent --agent <name>`, replacing both
+  placeholders before running. The agent name is
+  `codex`, `cursor`, `copilot`, `opencode` or `generic`. Use `--dry-run`
+  to preview the target and change without editing the instruction file.
+  The command adds a short marked block
   to the agent's instruction file. The block tells the agent to run the
   deepPairing guide at the start of each task.
 
-The standalone path does not hold the version by itself. In v0.1.84 the block
-and the guide name the CLI as `npx -y -p @deeppairing/mcp-server deeppairing`,
-with no version. Editing the block alone does not pin it, because the guide
-prints unpinned commands too. If npm publishes a newer
-`@deeppairing/mcp-server` during a participant's window, treat that
-participant's standalone results as possibly affected by a version break.
-Report them separately, as the stopping rules require.
+For a published install with [#864](https://github.com/mitchjablonski/deepPairing/pull/864),
+`setup-agent` pins the guide command by default. The guide also pins the
+CLI invocation for that task. Omit `--track-latest` from both commands.
+Check the actual instruction block and the guide the agent used. The block
+should invoke `npx -y -p @deeppairing/mcp-server@<version> deeppairing guide`.
+The guide header and the package version in its example invocation should
+both match the approved release. An older block or an unpinned skill can
+still resolve a different version. Pause if the agent used a different or
+unverifiable launcher. Follow the stopping rules for any version break.
 
-Because the nested commands are unpinned, they can resolve a newer version
-even on enrollment day. A separate `npx` run can also resolve a different
-version from the one the agent's launcher used. So check the running daemon
-instead, on both paths, at first activation and again during use, for example
-at the end interview. The check is read-only:
+On both paths, verify the running daemon separately at first activation and
+again during use, for example at the end interview. Keep this check local.
+Never copy the discovery file, which can contain a token, or the response
+into a study record.
 
-1. Read `port` from the project's `.deeppairing/daemon.json`.
-2. Request `http://127.0.0.1:<port>/api/daemon-info`, for example with
-   `curl -s`. This needs no token and changes nothing.
-3. A healthy result is one JSON object with `"version":"0.1.84"` and a
-   `projectRoot` equal to the participant's project.
+1. Read only `port` from `.deeppairing/daemon.json` at the daemon's project
+   root. For a linked Git worktree, look in the main checkout even if
+   the active worktree also has a `.deeppairing/` directory.
+2. Request `http://127.0.0.1:<port>/api/daemon-info` locally. This needs
+   no token and changes nothing.
+3. Confirm that the returned `version` matches the approved version and
+   `projectRoot` matches the intended project (the main checkout for a linked
+   Git worktree).
 
 This check proves the daemon's version only. A newer launcher normally
 restarts an older daemon, but it can adopt the running one if it cannot
 re-confirm the daemon's identity, so a matching daemon does not prove the
-launcher's version. Also record the launcher itself: the command text in the
-deepPairing block, or the installed plugin version. Do not run a separate
-`npx` command for this. If the launcher's actual version cannot be
-established, treat it as unverifiable and use the pause path below. Record only the version and
-whether `projectRoot` matched, not the output, which contains a path.
+launcher's version. Record only the version identifiers and match results.
+A separate `npx` run cannot establish what the agent used.
 
-If the version is not 0.1.84, record the mismatch. If the check cannot run
-(no daemon, no answer, or a different `projectRoot`), the version is
+If any version differs from the approved release, record the mismatch.
+If the check cannot run or the project root differs, the version is
 unverifiable. In either case, pause and agree a version hold or a documented
 deviation before any further outreach or enrollment.
 
@@ -95,8 +110,8 @@ workflow expectations, not a claim that the tool enforces project policy.
 
 ### What differs outside Claude Code
 
-These differences are part of v0.1.84 itself. They are expected and recorded
-per participant, not protocol deviations.
+Check these differences against the selected release. Record expected
+differences per participant separately from protocol deviations.
 
 - **Hooks and the edit gate.** The PreToolUse prompt before a matching direct
   edit, the Stop hook and the checkpoint hook are Claude Code hooks. Other
@@ -109,7 +124,9 @@ per participant, not protocol deviations.
 - **Reading feedback.** `check_feedback` is an MCP tool on the Claude Code
   path. Standalone agents read answers with `deeppairing read-decision` and
   `deeppairing read-page-feedback`, repeating `--wait-ms` waits of at most 30
-  seconds each. A timeout is not approval.
+  seconds each. A timeout is not approval. A passive feedback read does
+  not acknowledge a comment. For activation, look for the agent's answer
+  or an accurate readback of the feedback on either path.
 - **Review surfaces.** Standalone agents can present option cards and HTML
   pages, revise pages and reply to comments in the same companion. The other
   artifact types, such as findings, plans, specs and changesets, are only
@@ -131,13 +148,13 @@ details remain outside GitHub.
 
 Already decided on #434: the maintainer (Mitch) is both the facilitator and
 the data custodian. Recruitment is direct asks in his personal network,
-targeting 5-8 engineers, with no public post. Any agent v0.1.84 supports is in
-scope. The enrollment and participant windows, observation default,
+targeting 5-8 engineers, with no public post. The supported agents above are
+in scope. The enrollment and participant windows, observation default,
 thresholds and decision order below are unchanged. Still to approve:
 
 - Eligible audience, the recruitment message, the exact participant count,
   and calendar start/end dates.
-- This protocol's commit, the frozen v0.1.84 release, the plugin source commit
+- This protocol's commit, the proposed release to freeze, the plugin source commit
   to accept, how the standalone version is held during windows, metrics, and
   thresholds below. Thresholds are frozen at approval; do not tune them after
   seeing participant data.
@@ -362,7 +379,12 @@ consent described above. Never use employer/customer code without permission.
 The same rules apply to the CLI's `export` and `post-pr-review` commands on
 the standalone path.
 
-The plugin path also changes project files. When its daemon starts, v0.1.84
+Verify the following local file inventory against the selected release
+before finalizing consent. For linked worktrees, inventory and snapshot
+both the active worktree and the main checkout before setup. At offboarding
+apply the same cleanup rules in each affected location. Keep paths private.
+
+On the plugin path, daemon startup
 creates `.deeppairing/` if absent and appends a `.deeppairing/` line to an
 existing `.gitignore`. It never creates a `.gitignore`. It writes the
 checkpoint hook script `.deeppairing/hooks/checkpoint.mjs`. It adds or
@@ -370,13 +392,17 @@ replaces that hook's row under `PostToolUse` in `.claude/settings.local.json`,
 creating `.claude/` and the file if needed. It takes no backup of that
 settings file. The plugin supplies its other hooks itself, so this daemon
 writes no other hook script. When hooks run, they record their state in
-`.deeppairing/hooks-state.json`.
+`.deeppairing/hooks-state.json`. The plugin wrapper also checks and installs
+the checkpoint hook after registering with a daemon, even one already
+running. In a linked worktree this can change the active worktree while
+the daemon uses the main checkout.
 
-The standalone path writes more local files. In v0.1.84 the code writes these:
+The standalone path also writes local files.
 
-- `setup-agent` edits one instruction file. It goes at the Git top level of
-  the directory the command runs in, or in that directory outside a
-  repository. The file is `AGENTS.md` for `codex`, `opencode` and `generic`,
+- `setup-agent` edits one instruction file at the active Git worktree root.
+  Outside a repository or if Git cannot resolve the root, it can fall back
+  to the current directory. Confirm the actual target before making changes.
+  The file is `AGENTS.md` for `codex`, `opencode` and `generic`,
   `.cursor/rules/deeppairing.mdc` for `cursor`, and
   `.github/copilot-instructions.md` for `copilot`. It may create the
   `.cursor/rules/` or `.github/` directory.
