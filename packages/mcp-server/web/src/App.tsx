@@ -234,7 +234,8 @@ function LiveApp() {
   // replay hides rows created after the cursor (an all-future replay renders
   // the walkthrough, which has no Artifacts nav).
   const allArtifacts = useArtifactStore((s) => s.artifacts);
-  const siblingSaveWarnings = !replayOn && sessionId !== null
+  // A project tab with no session selected can still comment on loaded cards.
+  const siblingSaveWarnings = !replayOn
     ? activeSessions.flatMap((session, index) => {
         if (session.sessionId === sessionId || session.commentsUnsaved !== true ||
             !allArtifacts.some((artifact) => artifact.sessionId === session.sessionId)) return [];

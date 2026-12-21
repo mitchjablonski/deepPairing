@@ -62,7 +62,7 @@ it("shows a copy warning only for a loaded sibling with unsaved comments outside
   seed([art("bound1", "bound"), art("b1", "B"), art("d1", "D")]);
 
   render(<App />);
-  const bar = screen.getByRole("navigation", { name: "Sessions", exact: true });
+  const bar = screen.getByRole("navigation", { name: "Sessions" });
   const warning = screen.getByTestId("sibling-comment-save-warning");
   expect(warning).toHaveAttribute("role", "status");
   expect(warning).toBeVisible();
@@ -70,6 +70,11 @@ it("shows a copy warning only for a loaded sibling with unsaved comments outside
     "Some comment changes haven’t been saved in Agent B. Copy any new comments before restarting deepPairing.",
   );
   expect(bar).not.toContainElement(warning);
+
+  // The aggregate view can still submit comments to a loaded card's owner.
+  act(() => useConnectionStore.setState({ sessionId: null }));
+  expect(screen.getByTestId("sibling-comment-save-warning")).toHaveTextContent("Current agent, Agent B.");
+  act(() => useConnectionStore.setState({ sessionId: "bound" }));
 
   act(() => useReplayStore.setState({ active: true, sessionId: "history" }));
   expect(screen.queryByTestId("sibling-comment-save-warning")).not.toBeInTheDocument();
