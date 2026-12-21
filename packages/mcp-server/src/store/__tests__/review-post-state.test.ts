@@ -16,6 +16,7 @@ beforeEach(() => { fx = withGlobalStore("dp-review-post-state-"); });
 afterEach(() => fx.dispose());
 const open = () => fx.track(new FileStore(fx.dir, "review"));
 const file = (name = "artifacts.json") => path.join(fx.dir, ".deeppairing", "sessions", "review", name);
+const commentBackups = () => fs.readdirSync(path.dirname(file())).filter(name => name.startsWith("comments.json.corrupt"));
 
 function seed(approved = false) {
   const store = open();
@@ -290,7 +291,6 @@ describe("posting-specific fresh authorization state", () => {
     const writer = open();
     if (damage === "a duplicate note after the verdict" || damage === "unparseable JSON") {
       expect(() => writer.getReviewPostState()).toThrow(/finding verdicts/i);
-      expect(() => triage(writer, "failed-vote")).toThrow();
     }
     const pending = writer.addComment({ id: "pending-note", artifactId: "a", author: "human", content: "A note to keep" });
     if (damage === "a verdict without an ID") {
@@ -324,6 +324,104 @@ describe("posting-specific fresh authorization state", () => {
     const afterTriage = open();
     expect(afterTriage.getComment(later.id)).toEqual(later);
     expect(() => afterTriage.getReviewPostState()).toThrow(/finding verdicts/i);
+  });
+
+  it.each(["duplicate IDs", "a missing ID", "broken JSON"])("durably saves a first finding vote after cold recovery of %s", (damage) => {
+    const original = seed(true);
+    const prior = triage(original, "keep");
+    fs.unlinkSync(file("finding-verdict-count.json"));
+    const oldNote = { ...prior, target: { artifactId: "a" }, content: "An ordinary note" };
+    const rows = damage === "duplicate IDs" ? [oldNote, prior] : [{ ...prior, id: undefined }];
+    const damaged = damage === "broken JSON" ? JSON.stringify(rows).slice(0, -1) : JSON.stringify(rows);
+    fs.writeFileSync(file("comments.json"), damaged);
+    const writer = open();
+    expect(commentBackups()).toEqual([]);
+    expect(() => writer.getReviewPostState()).toThrow(/finding verdicts/i);
+
+    const saved = triage(writer, "first-after-reopen", "Needs revision: update the note");
+    const reader = open();
+    const expected = damage === "broken JSON" ? [] : rows;
+    const comments = reader.getCommentsForArtifact("a");
+    expect(comments).toEqual([...expected.map(row => ({ ...row, id: expect.stringMatching(/\S/) })), saved]);
+    expect(new Set(comments.map(row => row.id)).size).toBe(comments.length);
+    expect(commentBackups()).toHaveLength(1);
+    expect(fs.readFileSync(file(commentBackups()[0]!), "utf8")).toBe(damaged);
+    expect(() => reader.getReviewPostState()).toThrow(/posting is blocked/i);
+  });
+
+  it("leaves an external restore intact if it races the recovery marker", () => {
+    const prior = triage(seed(true), "prior");
+    const restored = JSON.stringify([prior]);
+    fs.writeFileSync(file("comments.json"), "{broken");
+    const writer = open();
+    const rename = fs.renameSync;
+    const restore = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      rename(from, to);
+      if (to === file("finding-verdict-count.json")) fs.writeFileSync(file("comments.json"), restored);
+    });
+    try {
+      expect(() => triage(writer, "later")).toThrow(/changed during recovery/);
+    } finally { restore.mockRestore(); }
+    expect(fs.readFileSync(file("comments.json"), "utf8")).toBe(restored);
+    expect(writer.getComment("later")).toBeUndefined();
+    expect(() => open().getReviewPostState()).toThrow(/posting is blocked/i);
+  });
+
+  it.each(["marker rename", "comments rename", "a stale backup"])("keeps backups bounded across retry and reopen after %s", (damage) => {
+    const prior = triage(seed(true), "keep");
+    fs.unlinkSync(file("finding-verdict-count.json"));
+    const damaged = JSON.stringify([{ ...prior, id: undefined }]);
+    const staleBackup = "x".repeat(damaged.length);
+    fs.writeFileSync(file("comments.json"), damaged);
+    const rename = fs.renameSync;
+    const failFile = damage === "marker rename" ? "finding-verdict-count.json" : "comments.json";
+    const fail = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === file(failFile)) throw new Error("forced save failure");
+      return rename(from, to);
+    });
+    let firstBackup: string | undefined;
+    try {
+      const writer = open();
+      expect(() => triage(writer, "next")).toThrow("forced save failure");
+      expect(writer.getComment("next")).toBeUndefined();
+      expect(commentBackups()).toHaveLength(1);
+      firstBackup = commentBackups()[0]!;
+      if (damage === "a stale backup") fs.writeFileSync(file(firstBackup), staleBackup);
+      for (const retry of [writer, open(), open()]) {
+        expect(() => triage(retry, "next")).toThrow("forced save failure");
+        expect(retry.getComment("next")).toBeUndefined();
+        expect(fs.readFileSync(file("comments.json"), "utf8")).toBe(damaged);
+      }
+      expect(fs.existsSync(file("finding-verdict-count.json"))).toBe(damage !== "marker rename");
+    } finally { fail.mockRestore(); }
+
+    const saved = triage(open(), "next");
+    expect(commentBackups()).toHaveLength(damage === "a stale backup" ? 2 : 1);
+    expect(fs.readFileSync(file(firstBackup!), "utf8")).toBe(damage === "a stale backup" ? staleBackup : damaged);
+    expect(commentBackups().map(name => fs.readFileSync(file(name), "utf8"))).toContain(damaged);
+    const reader = open();
+    expect(reader.getComment(saved.id)).toEqual(saved);
+    expect(() => reader.getReviewPostState()).toThrow(/posting is blocked/i);
+  });
+
+  it.each(["a changed file", "a missing file", "a row with no target", "a non-array file"])("refuses first-vote recovery for %s", (damage) => {
+    const prior = triage(seed(true), "keep");
+    fs.unlinkSync(file("finding-verdict-count.json"));
+    const original = damage === "a row with no target"
+      ? JSON.stringify([prior, { content: "An unanchored comment" }])
+      : damage === "a non-array file" ? JSON.stringify({ rows: [prior] }) : "{broken";
+    fs.writeFileSync(file("comments.json"), original);
+    const writer = open();
+    const current = damage === "a changed file" ? "{changed" : original;
+    if (current !== original) fs.writeFileSync(file("comments.json"), current);
+    if (damage === "a missing file") fs.unlinkSync(file("comments.json"));
+
+    expect(() => triage(writer, "next")).toThrow();
+    expect(writer.getComment("next")).toBeUndefined();
+    if (damage === "a missing file") expect(fs.existsSync(file("comments.json"))).toBe(false);
+    else expect(fs.readFileSync(file("comments.json"), "utf8")).toBe(current);
+    expect(fs.existsSync(file("finding-verdict-count.json"))).toBe(false);
+    expect(commentBackups()).toEqual([]);
   });
 
   it.each(["backup", "marker", "comments"])("can retry a failed %s without losing the original or a pending note", (stage) => {

@@ -348,7 +348,7 @@ export class FileStore implements IStore {
    * disappearing between two such reads even if this writer never added it. */
   private observedFindingVerdicts = new Map<string, string>();
   private backedUpCorruption: Record<string, string> = {};
-  private damagedCommentsAtLoad?: string;
+  private damagedCommentsAtLoad?: Buffer;
 
   // BB2 — held for FileStore.invalidateLedgerDigestCache, which is keyed
   // by projectRoot so all sessions in this project bust the same cache.
@@ -745,17 +745,18 @@ export class FileStore implements IStore {
 
   /** Load a JSON file with graceful error handling and best-effort backup. */
   private loadJsonFile<T>(filePath: string, fallback: T, options?: { readOnly?: boolean }): T {
+    const trackComments = !options?.readOnly && !this.snapshotOnly && path.basename(filePath) === "comments.json";
+    let commentBytes: Buffer | undefined;
     let bytes: string | undefined;
     try {
       if (!fs.existsSync(filePath)) {
         return fallback;
       }
-      bytes = fs.readFileSync(filePath, "utf-8");
+      if (trackComments) commentBytes = fs.readFileSync(filePath);
+      bytes = commentBytes?.toString("utf8") ?? fs.readFileSync(filePath, "utf-8");
       if (!options?.readOnly) this.observedRecordFiles.add(path.basename(filePath));
       const raw = JSON.parse(bytes);
-      if (!options?.readOnly && path.basename(filePath) === "comments.json" && hasCommentIdentityDamage(raw)) {
-        this.damagedCommentsAtLoad = bytes;
-      }
+      if (commentBytes && hasCommentIdentityDamage(raw)) this.damagedCommentsAtLoad = commentBytes;
       return raw;
     } catch (err) {
       if (errorCode(err) === "ENOENT") {
@@ -769,10 +770,14 @@ export class FileStore implements IStore {
       }
       console.error(`[deepPairing] Corrupted file ${filePath}: ${errorMessage(err)}`);
       if (this.snapshotOnly) return fallback;
-      if (err instanceof SyntaxError && path.basename(filePath) === "comments.json") this.damagedCommentsAtLoad = bytes;
+      // Comments get an exclusive backup under the flush lock before any
+      // rewrite. Reopening a damaged session does not create more backups.
+      if (trackComments) {
+        if (err instanceof SyntaxError) this.damagedCommentsAtLoad = commentBytes;
+        return fallback;
+      }
       try {
-        fs.copyFileSync(filePath, filePath + ".corrupt",
-          path.basename(filePath) === "comments.json" ? fs.constants.COPYFILE_EXCL : 0);
+        fs.copyFileSync(filePath, filePath + ".corrupt");
         if (err instanceof SyntaxError && bytes !== undefined) this.backedUpCorruption[filePath] = bytes;
       } catch { /* best-effort backup */ }
       return fallback;
@@ -890,23 +895,49 @@ export class FileStore implements IStore {
     try { this.validateRetirementComments(raw, MergeableCommentFields); return true; } catch { return false; }
   }
 
-  /** Under the flush lock, before salvage or an id-keyed merge can lose a
-   * legacy rejection. Preserve the original first, then block posting across
-   * restarts before replacing comments. Neither failure may advance the save. */
-  private commentsForRewrite(filePath: string, raw: unknown, bytes: string | undefined, omit?: (c: Comment) => boolean): Comment[] {
-    if (!hasCommentIdentityDamage(raw)) {
-      const rows = raw as Comment[];
-      return omit ? rows.filter(c => !omit(c)) : rows;
-    }
-    if (this.retirementFeedbackBlocked || bytes === undefined || bytes !== this.damagedCommentsAtLoad) {
+  /** Preserve the exact cold snapshot and block posting before a rewrite. */
+  private preserveDamagedComments(filePath: string, bytes: string | undefined): void {
+    const original = this.damagedCommentsAtLoad;
+    if (this.retirementFeedbackBlocked || !original || bytes !== original.toString("utf8") ||
+        !fs.readFileSync(filePath).equals(original)) {
       throw new Error("Comment history changed or became unreadable since opening. Reopen the session before saving.");
     }
-    fs.copyFileSync(filePath, `${filePath}.corrupt-${crypto.randomUUID()}`, fs.constants.COPYFILE_EXCL);
-    const floor = this.readFindingTriageFloor();
-    if (floor !== null) {
-      // A nonnumeric floor remains incomplete even after new votes arrive.
-      writeJsonAtomic(path.join(this.sessionDir(), "finding-verdict-count.json"), { incomplete: true, priorCount: floor });
+    const digest = crypto.createHash("sha256").update(original).digest("hex");
+    const firstBackup = `${filePath}.corrupt-${digest}`;
+    for (const backup of [firstBackup, `${firstBackup}-recovery`]) {
+      if (!fs.existsSync(backup)) {
+        try { fs.copyFileSync(filePath, backup, fs.constants.COPYFILE_EXCL); }
+        catch (error) { if (errorCode(error) !== "EEXIST") throw error; }
+      }
+      if (!this.matchesCommentBackup(backup, original)) continue;
+      const floor = this.readFindingTriageFloor();
+      if (floor !== null) {
+        // A nonnumeric floor remains incomplete even after new votes arrive.
+        writeJsonAtomic(path.join(this.sessionDir(), "finding-verdict-count.json"), { incomplete: true, priorCount: floor });
+      }
+      // A manual restore need not honor the flush lock. If it raced the
+      // backup or marker write, retain the block and leave the restore alone.
+      if (!fs.readFileSync(filePath).equals(original)) {
+        throw new Error("Comment history changed during recovery. Reopen the session before saving.");
+      }
+      return;
     }
+    throw new Error("Cannot verify the backups of the damaged comment history. The original was not replaced.");
+  }
+
+  private matchesCommentBackup(backup: string, original: Buffer): boolean {
+    const entry = fs.lstatSync(backup);
+    if (!entry.isFile() || entry.size !== original.length) return false;
+    const fd = fs.openSync(backup, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+    try {
+      const opened = fs.fstatSync(fd);
+      if (!opened.isFile() || opened.size !== original.length) return false;
+      const bytes = Buffer.allocUnsafe(original.length);
+      return fs.readSync(fd, bytes, 0, bytes.length, 0) === bytes.length && bytes.equals(original);
+    } finally { fs.closeSync(fd); }
+  }
+
+  private recoverCommentIds(raw: unknown, omit?: (c: Comment) => boolean): Comment[] {
     const ids = new Set<string>();
     const kept: Comment[] = [];
     for (const row of Array.isArray(raw) ? raw : []) {
@@ -919,6 +950,15 @@ export class FileStore implements IStore {
       }
     }
     return kept;
+  }
+
+  private commentsForRewrite(filePath: string, raw: unknown, bytes: string | undefined, omit?: (c: Comment) => boolean): Comment[] {
+    if (!hasCommentIdentityDamage(raw)) {
+      const rows = raw as Comment[];
+      return omit ? rows.filter(c => !omit(c)) : rows;
+    }
+    this.preserveDamagedComments(filePath, bytes);
+    return this.recoverCommentIds(raw, omit);
   }
 
   private flushRecords<T>(
@@ -1989,10 +2029,11 @@ export class FileStore implements IStore {
       // response. Commit before returning or waking observers. Keep unrelated
       // pending comments and concurrent writers via the existing locked merge.
       const save = () => {
-        const { merged, baseline, filePath, diskBytes } = this.readDurableComments(true, MergeableCommentFields);
+        const { merged, baseline, filePath, diskBytes, damagedBytes } = this.readDurableComments(true, MergeableCommentFields);
         if (merged.some((c) => c.id === comment.id)) {
           throw new Error("Finding verdict ID already exists. Refresh before trying again.");
         }
+        if (damagedBytes !== undefined) this.preserveDamagedComments(filePath, damagedBytes);
         // Missing history must stop *posting*, never the person's next vote.
         // Carry any shortfall forward. Leave a malformed marker untouched so
         // it continues to block posting even after a restart.
@@ -2157,10 +2198,15 @@ export class FileStore implements IStore {
     let diskBytes: string | undefined;
     try { diskBytes = fs.readFileSync(filePath, "utf8"); }
     catch (error) {
+      if (forFindingWrite && this.damagedCommentsAtLoad && errorCode(error) === "ENOENT") {
+        throw new Error("Comment history changed or became unreadable since opening. Reopen the session before saving.");
+      }
       // Only the triage writer reserves the missing votes in its durable
       // lower bound. No other caller can continue after observed file loss.
       if (errorCode(error) !== "ENOENT" || !allowBuffered || (this.observedRecordFiles.has(file) && !forFindingWrite)) throw error;
     }
+    const knownDamage = diskBytes !== undefined && diskBytes === this.damagedCommentsAtLoad?.toString("utf8");
+    const canRecover = forFindingWrite && knownDamage && !this.retirementFeedbackBlocked;
     const validate = (read: () => unknown) => {
       let raw: unknown;
       try { return this.validateRetirementComments(raw = read(), fields); }
@@ -2169,16 +2215,40 @@ export class FileStore implements IStore {
         // can race the first note's timer, so leave cold recovery available
         // for the exact damaged file opened by this writer. Changed damage
         // or ambiguous local edits still require reconciliation.
-        const recoverable = diskBytes !== undefined && diskBytes === this.damagedCommentsAtLoad;
-        if (!recoverable && !this.isMergeable(raw)) this.retirementFeedbackBlocked = true;
+        if (!knownDamage && !this.isMergeable(raw)) this.retirementFeedbackBlocked = true;
         throw error;
       }
     };
-    const disk = validate(() => JSON.parse(diskBytes ?? "[]"));
-    const local = validate(() => this.comments);
-    const baseline = JSON.parse(this.recordBaselines[file] ?? "[]") as Comment[];
-    const merged = this.validateRetirementComments(mergeSessionRecords(baseline, local, disk, (c) => c.id), fields);
-    return { disk, local, baseline, merged, filePath, diskBytes };
+    let recovering = false;
+    const disk = validate(() => {
+      let raw: unknown;
+      try { raw = JSON.parse(diskBytes ?? "[]"); }
+      catch (error) {
+        if (!canRecover || !(error instanceof SyntaxError)) throw error;
+        recovering = true;
+        return []; // Unparseable bytes stay in the backup; there are no parsed rows to keep.
+      }
+      if (canRecover && Array.isArray(raw) && hasCommentIdentityDamage(raw)) {
+        const recovered = this.recoverCommentIds(raw);
+        if (recovered.length === raw.length) {
+          recovering = true;
+          return recovered;
+        }
+      }
+      return raw;
+    });
+    const before = this.recordBaselines[file] ?? "[]";
+    const baseline = JSON.parse(before) as Comment[];
+    const local = recovering ? this.comments : validate(() => this.comments);
+    // Only append genuinely new comments during recovery. A local change to a
+    // damaged row cannot safely be matched after its id has been replaced.
+    if (recovering && JSON.stringify(local.slice(0, baseline.length)) !== before) {
+      throw new Error("Cannot recover damaged comment history over pending changes to earlier comments.");
+    }
+    const merged = this.validateRetirementComments(recovering
+      ? [...disk, ...local.slice(baseline.length)]
+      : mergeSessionRecords(baseline, local, disk, (c) => c.id), fields);
+    return { disk, local, baseline, merged, filePath, diskBytes, damagedBytes: recovering ? diskBytes : undefined };
   }
 
   /** Validate the bound selection under the same lock used by disk writers. */
