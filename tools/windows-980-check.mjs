@@ -74,6 +74,12 @@ async function run(which, pair) {
     await delay(2200);
     await measure("fresh", true);
     await measure("warm", false);
+    sample.warmSeries = [];
+    for (let i = 0; i < 20; i++) {
+      await measure("repeat", false);
+      assert(sample.repeatPeer);
+      sample.warmSeries.push(sample.repeat);
+    }
     const inbox = await read(a.port, "/api/inbox", { Authorization: "Bearer " + a.token, "X-Project-Hash": hash(a.root) });
     sample.live = inbox.totals.liveProjects;
     console.log("MEASURE", JSON.stringify(sample));
@@ -81,13 +87,13 @@ async function run(which, pair) {
   } finally {
     await Promise.all(children.map(async child => {
       if (child.exitCode !== null || child.signalCode !== null) return;
-      const done = once(child, "exit");
+      const done = once(child, "exit", { signal: AbortSignal.timeout(5000) });
       child.kill();
       await done;
     }));
   }
 }
 for (let i = 0; i < 6; i++) {
-  for (const which of ([0, 3, 4].includes(i) ? ["before","after"] : ["after","before"])) await run(which, i);
+  for (const which of ([0, 3, 4].includes(i) ? ["after","before"] : ["before","after"])) await run(which, i);
 }
 assert(samples.filter(s => s.which === "after").every(s => s.live === 2 && s.coldPeer && s.cachedFreshPeer && s.freshPeer && s.warmPeer), "missed peer");
