@@ -100,8 +100,9 @@ placeholders, not observations or claims that the pilot has started.
 - Standalone footprint after the pilot (added / removed / left at
   participant's choice / could not isolate):
 - Newer npm release during this window: yes / no / unknown:
-- Standalone launcher version, instruction block pin, guide header version
-  and guide invocation pin (or unknown / n/a):
+- Standalone setup launcher (`deeppairing`) version used (or unknown / n/a):
+- Standalone task package (`@deeppairing/mcp-server`) pin in the instruction
+  block, guide header version and guide invocation pin (or unknown / n/a):
 - Installed plugin version, actual source commit and match to approved
   revision (or unknown / n/a):
 - Version checks only record versions, revisions and match results.
