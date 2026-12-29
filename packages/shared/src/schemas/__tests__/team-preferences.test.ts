@@ -47,6 +47,16 @@ describe("TeamPreferenceSchema", () => {
     })).toThrow();
   });
 
+  it("keeps minute-precision UTC timestamps in v1 files without rewriting them", () => {
+    const rule = { id: "x", kind: "prefer", concept: "x", rationale: "y" };
+    const file = (addedAt: string) => ({ version: 1, preferences: [rule, { ...rule, id: "y", addedAt }] });
+    const legacy = file("2028-02-29T03:04Z");
+    expect(parseTeamPreferencesFile(legacy)).toEqual(legacy);
+    for (const invalid of ["2027-02-29T03:04Z", "2028-02-29T03:04", "2028-02-29T03:04+01:00"]) {
+      expect(parseTeamPreferencesFile(file(invalid))).toBeNull();
+    }
+  });
+
   it("rejects non-ISO addedAt (loader expects ISO 8601)", () => {
     expect(() => TeamPreferenceSchema.parse({
       id: "x", kind: "prefer", concept: "x", rationale: "y", addedAt: "yesterday",

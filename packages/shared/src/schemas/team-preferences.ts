@@ -41,7 +41,9 @@ export const TeamPreferenceSchema = z.object({
   scope: TeamPreferenceScopeSchema.optional(),
   /** Attribution for social context only; NOT used for access control. */
   addedBy: z.string().optional(),
-  addedAt: z.string().datetime().optional(),
+  // Hand-edited v1 files may omit seconds. Preserve that UTC form explicitly
+  // alongside full timestamps so one older rule cannot drop the whole file.
+  addedAt: z.union([z.iso.datetime(), z.iso.datetime({ precision: -1 })]).optional(),
 });
 export type TeamPreference = z.infer<typeof TeamPreferenceSchema>;
 
