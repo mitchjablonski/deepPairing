@@ -1,0 +1,65 @@
+name: Vite cold comparison
+on:
+  push:
+    branches: [codex/vite-cold-check-984]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Resolve only the build tool on the hosted runner
+        run: |
+          node -v
+          test "$(pnpm --version)" = 10.33.0
+          sed -i 's/"vite": "8.0.3"/"vite": "8.4.6"/' packages/mcp-server/package.json
+          pnpm install --ignore-scripts --lockfile-only --no-frozen-lockfile
+          if grep -Eq '^  vite@8\.(0|1)\.' pnpm-lock.yaml; then
+            cp pnpm-workspace.yaml "$RUNNER_TEMP/original.yaml"
+            printf '\noverrides:\n  "vite@8": "8.4.6"\n' >> pnpm-workspace.yaml
+            pnpm install --ignore-scripts --lockfile-only --no-frozen-lockfile
+            cp "$RUNNER_TEMP/original.yaml" pnpm-workspace.yaml
+            pnpm install --ignore-scripts --lockfile-only --no-frozen-lockfile
+          fi
+          grep -E '^  (vite|rolldown)@' pnpm-lock.yaml
+          git diff --stat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vite-lock
+          path: pnpm-lock.yaml
+          retention-days: 1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Compare actual entries and preloads
+        run: |
+          node --input-type=module <<'NODE'
+          import {execFileSync} from 'node:child_process';
+          import {readFileSync} from 'node:fs';
+          import {gzipSync} from 'node:zlib';
+          for (const base of [true,false]) {
+            const read = file => base ? execFileSync('git',['show','HEAD:claude-plugin/server/web/'+file],{maxBuffer:16e6}) : readFileSync('claude-plugin/server/web/'+file);
+            const html=read('index.html').toString();
+            const names=[...html.matchAll(/(?:href|src)="\/(assets\/[^"]+\.js)"/g)].map(m=>m[1]);
+            let total=0;
+            for (const name of new Set(names)) {
+              const buf=read(name), gzip=gzipSync(buf).length;
+              total+=gzip;
+              console.log(base?'main':'candidate',name,buf.length,gzip,buf.includes('ZodError')?'ZodError':'');
+            }
+            console.log('Initial JS gzip',total);
+          }
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vite-server
+          path: claude-plugin/server/
+          retention-days: 1
+      - run: pnpm --filter @deeppairing/vscode-extension exec vitest run test/web-dist-assets.test.ts
