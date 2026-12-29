@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { LegacyUtcTimestampSchema } from "@deeppairing/shared";
 import { writeJsonAtomic } from "./atomic-write.js";
 import { parsePrReference, validRepoName, validRepoOwner } from "../github/pr-reference.js";
 import { samePrTarget, type PostedReviewRecord } from "./posted-reviews.js";
@@ -10,6 +9,9 @@ import { samePrTarget, type PostedReviewRecord } from "./posted-reviews.js";
 const digestSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const eventSchema = z.enum(["COMMENT", "REQUEST_CHANGES", "APPROVE"]);
 const timestampSchema = z.iso.datetime();
+// Old posted-reviews.json writers could supply minute-precision UTC. Keep
+// this local so the offline review-posts CLI needn't load every shared schema.
+const legacyPostedAtSchema = z.union([timestampSchema, z.iso.datetime({ precision: -1 })]);
 export const reviewPostResultSchema = z.object({
   id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   htmlUrl: z.string(),
@@ -210,7 +212,7 @@ export class ReviewPostJournal {
         owner: z.string().refine(validRepoOwner).optional(), repo: z.string().refine(validRepoName).optional(),
         event: eventSchema,
         reviewId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-        url: z.url(), postedAt: LegacyUtcTimestampSchema,
+        url: z.url(), postedAt: legacyPostedAtSchema,
         commentCount: z.number().int().nonnegative(),
       }).passthrough().refine(v => {
         const parsed = parsePrReference(v.pr);
