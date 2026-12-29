@@ -38,6 +38,9 @@ describe("admission caps (UTF-16 units)", () => {
     const at = (field: string, n: number, build: (s: string) => unknown) => {
       expect(ok([build("x".repeat(n))]), `${field} @${n}`).toBe(true);
       expect(ok([build("x".repeat(n + 1))]), `${field} @${n + 1}`).toBe(false);
+      const mixed = SUPP + "x".repeat(n - 2);
+      expect(ok([build(mixed)]), `${field} at the UTF-16 limit`).toBe(true);
+      expect(ok([build(mixed + "x")]), `${field} one UTF-16 unit over`).toBe(false);
     };
     at("ran", CLAIM_STRING_LIMITS.ran, (s) => ({ requirementId: "R", claim: "met", evidence: [{ ...check, ran: s }] }));
     at("sourceRevision", CLAIM_STRING_LIMITS.sourceRevision, (s) => ({ requirementId: "R", claim: "met", evidence: [{ ...check, sourceRevision: s }] }));
