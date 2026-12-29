@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SecretWarningSchema } from "./artifact.js";
+import { LegacyUtcTimestampSchema } from "./legacy-utc.js";
 
 /** A reference to specific lines in a file — used in comments to link to code */
 export const CodeReferenceSchema = z.object({
@@ -349,7 +350,7 @@ export const CommentSchema = z.object({
    * on human" signal stop counting a question the agent never answered. Purely
    * human-driven; does not touch the agent's `acknowledged` queue.
    */
-  humanResolvedAt: z.string().datetime().nullable().optional(),
+  humanResolvedAt: LegacyUtcTimestampSchema.nullable().optional(),
   /** Changes on each explicit Resolve/Reopen so stale delivery cannot drain a newer reopen. */
   humanResolutionToken: z.string().uuid().optional(),
   /**

@@ -226,11 +226,11 @@ describe("durable review-post journal", () => {
     expect(fs.existsSync(journal().journalPath)).toBe(false);
   });
 
-  it("honors valid legacy duplicate history and canonical case", () => {
+  it.each(["2026-01-02T03:04:05.000Z", "2026-01-02T03:04Z"])("honors legacy duplicate history and canonical case at %s", postedAt => {
     const legacy = path.join(path.dirname(journal().journalPath), "posted-reviews.json");
     fs.writeFileSync(legacy, JSON.stringify([{
       pr: "12", prNumber: 12, owner: "ACME", repo: "WIDGET", event: "COMMENT",
-      reviewId: 3, url: `${target}#pullrequestreview-3`, postedAt: new Date().toISOString(), commentCount: 0,
+      reviewId: 3, url: `${target}#pullrequestreview-3`, postedAt, commentCount: 0,
     }]));
     expect(() => journal().reserve(identity)).toThrow(/already posted/);
     expect(() => journal().reserve(identity, true)).not.toThrow();

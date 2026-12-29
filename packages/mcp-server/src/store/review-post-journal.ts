@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { LegacyUtcTimestampSchema } from "@deeppairing/shared";
 import { writeJsonAtomic } from "./atomic-write.js";
 import { parsePrReference, validRepoName, validRepoOwner } from "../github/pr-reference.js";
 import { samePrTarget, type PostedReviewRecord } from "./posted-reviews.js";
@@ -209,7 +210,7 @@ export class ReviewPostJournal {
         owner: z.string().refine(validRepoOwner).optional(), repo: z.string().refine(validRepoName).optional(),
         event: eventSchema,
         reviewId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-        url: z.url(), postedAt: timestampSchema,
+        url: z.url(), postedAt: LegacyUtcTimestampSchema,
         commentCount: z.number().int().nonnegative(),
       }).passthrough().refine(v => {
         const parsed = parsePrReference(v.pr);

@@ -76,7 +76,7 @@ const RetirementCommentFields = z.object({
   author: z.enum(["human", "agent"]), intent: z.enum(["comment", "question", "suggestion"]).optional(),
   createdAt: z.string().datetime(), acknowledged: z.boolean(),
   answeredByCommentId: z.string().nullable().optional(),
-  humanResolvedAt: z.string().datetime().nullable().optional(),
+  humanResolvedAt: CommentSchema.shape.humanResolvedAt,
   humanResolutionToken: z.string().uuid().optional(),
   suggestion: z.object({ state: z.enum(["pending", "countered", "applied", "insisted"]) }).passthrough().optional(),
 }).passthrough();

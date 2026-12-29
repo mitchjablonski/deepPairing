@@ -111,6 +111,9 @@ it("rejects a malformed internal resolution timestamp without touching the comme
   expect(store.getComment("c1")?.humanResolvedAt).toBeTruthy();
   expect((await post(null)).status).toBe(200);
   expect(store.getComment("c1")?.humanResolvedAt).toBeNull();
+  const minuteStamp = "2026-01-02T03:04Z";
+  expect((await post(minuteStamp)).status).toBe(200);
+  expect(store.getComment("c1")?.humanResolvedAt).toBe(minuteStamp);
 });
 
 describe("H2-2 review — /register accepts an empty body but rejects non-object bodies", () => {

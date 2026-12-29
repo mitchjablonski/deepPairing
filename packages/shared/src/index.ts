@@ -1,3 +1,5 @@
+export { LegacyUtcTimestampSchema } from "./schemas/legacy-utc.js";
+
 export {
   DIAGRAM_SNAPSHOT_MAX_SVG_CHARS,
   DIAGRAM_SNAPSHOT_MAX_TOTAL_CHARS,

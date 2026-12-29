@@ -343,13 +343,13 @@ describe("CommentSchema", () => {
     ).toThrow();
   });
 
-  it("accepts an optional humanResolvedAt timestamp", () => {
+  it.each(["2026-05-31T12:00:00.000Z", "2026-05-31T12:00Z"])("preserves humanResolvedAt %s", humanResolvedAt => {
     const result = CommentSchema.parse({
       ...sampleComment,
       intent: "question",
-      humanResolvedAt: "2026-05-31T12:00:00.000Z",
+      humanResolvedAt,
     });
-    expect(result.humanResolvedAt).toBe("2026-05-31T12:00:00.000Z");
+    expect(result.humanResolvedAt).toBe(humanResolvedAt);
   });
 
   it("is backward-compatible: a comment without humanResolvedAt still parses", () => {

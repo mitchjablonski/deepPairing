@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LegacyUtcTimestampSchema } from "./legacy-utc.js";
 
 /**
  * Team preferences — a COMMITTABLE file at `.deeppairing/team.json` that
@@ -43,7 +44,7 @@ export const TeamPreferenceSchema = z.object({
   addedBy: z.string().optional(),
   // Hand-edited v1 files may omit seconds. Preserve that UTC form explicitly
   // alongside full timestamps so one older rule cannot drop the whole file.
-  addedAt: z.union([z.iso.datetime(), z.iso.datetime({ precision: -1 })]).optional(),
+  addedAt: LegacyUtcTimestampSchema.optional(),
 });
 export type TeamPreference = z.infer<typeof TeamPreferenceSchema>;
 
