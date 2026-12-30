@@ -76,6 +76,7 @@ export class DaemonClient implements IStore {
    * Only this wrapper's process holds it; a fresh register replaces it.
    */
   private registration: DaemonRegistration | undefined;
+  private hasHeldRegistrationToken = false;
   /** #857 — the derived label replayed as `derivedLabel` on (re-)registration. */
   private derivedLabel: string | undefined;
   /** Once a derived label was ever set, a clear is replayed as `null`. */
@@ -196,7 +197,7 @@ export class DaemonClient implements IStore {
       // authenticated daemon. A new fallback registration on that daemon
       // would make one wrapper look like two while its old requests finish.
       const stillRegistered = info.authToken && this.registration?.token && this.isCurrentDaemon(this.registration);
-      if (!isStandaloneSessionId(this.sessionId) && !stillRegistered && !(unregistering && sentWith?.token)) {
+      if (!unregistering && !isStandaloneSessionId(this.sessionId) && !stillRegistered) {
         await this.reregister(sentWith);
       }
       return true;
@@ -236,10 +237,22 @@ export class DaemonClient implements IStore {
     init: RequestInit,
     isRetry = false,
   ): Promise<T> {
-    if (this.registration?.token && !this.isCurrentDaemon(this.registration)) {
-      // A tokenless unregister is a legacy request to remove every wrapper
-      // from the session. A wrapper leaving an old daemon must do neither.
-      if (path === "/unregister") return undefined as T;
+    if (path === "/unregister") {
+      // A pending recovery may already have registered this wrapper on the
+      // new daemon. Wait for its token before releasing the registration.
+      while (this.reregistering) {
+        try {
+          await this.reregistering;
+        } catch {
+          // A failed rebind leaves no new registration the client can release.
+        }
+      }
+      if ((this.registration && !this.isCurrentDaemon(this.registration)) ||
+          (this.hasHeldRegistrationToken && !this.registration?.token)) {
+        // A tokenless unregister would remove every wrapper on this session.
+        return undefined as T;
+      }
+    } else if (this.registration?.token && !this.isCurrentDaemon(this.registration)) {
       if (this.reregistering) await this.reregistering;
       if (!this.isCurrentDaemon(this.registration) && !isRetry && this.lastRegisterMeta?.expectedProjectRoot) {
         await this.reregister(this.registration);
@@ -311,6 +324,7 @@ export class DaemonClient implements IStore {
     if (
       res.status === 404 &&
       body?.code === "session_not_registered" &&
+      path !== "/unregister" &&
       !isRetry &&
       !isStandaloneSessionId(this.sessionId)
     ) {
@@ -490,6 +504,7 @@ export class DaemonClient implements IStore {
       authToken: bearer,
       token: typeof registered.registrationToken === "string" ? registered.registrationToken : undefined,
     };
+    if (this.registration.token) this.hasHeldRegistrationToken = true;
     // AA2 — cache meta ONLY after a successful register. The recover path
     // in request() replays this on 404 session_not_registered.
     this.lastRegisterMeta = meta;

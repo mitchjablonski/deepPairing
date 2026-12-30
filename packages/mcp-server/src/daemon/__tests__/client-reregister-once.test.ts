@@ -155,6 +155,85 @@ it("reuses the registration when socket recovery re-adopts the same daemon", asy
   expect(daemon.registry.hasSharedConnections(SESSION)).toBe(false);
 });
 
+it.each([true, false])("leaves siblings registered after bearer rotation (had wrapper token: %s)", async (hadToken) => {
+  let daemon = startDaemon("old-bearer", hadToken);
+  const calls: Array<{ pathname: string; bearer: string | null }> = [];
+  vi.stubGlobal("fetch", (async (url, init) => {
+    const req = new Request(url, init);
+    calls.push({ pathname: new URL(req.url).pathname, bearer: req.headers.get("Authorization") });
+    return daemon.app.request(req);
+  }) as typeof globalThis.fetch);
+  const client = new DaemonClient(PORT, SESSION, fx.dir, "old-bearer");
+  await client.register({ expectedProjectRoot: fx.dir });
+  calls.length = 0;
+
+  daemon = startDaemon("new-bearer");
+  writeDiscovery("new-bearer");
+  const sibling = await daemon.app.request(INTERNAL_PATH + "/register", {
+    method: "POST",
+    headers: { Authorization: "Bearer new-bearer", "Content-Type": "application/json" },
+    body: JSON.stringify({ expectedProjectRoot: fx.dir }),
+  });
+  expect(sibling.status).toBe(200);
+  const { registrationToken: siblingToken } = await sibling.json();
+  expect(daemon.registry.resolveToken(siblingToken)?.sessionId).toBe(SESSION);
+
+  await client.unregister();
+
+  expect(calls).toEqual([{ pathname: INTERNAL_PATH + "/unregister", bearer: "Bearer old-bearer" }]);
+  expect(daemon.registry.resolveToken(siblingToken)?.sessionId).toBe(SESSION);
+});
+
+it("waits for a pending re-registration and unregisters only the replacement token", async () => {
+  let daemon = startDaemon("old-bearer");
+  const allocated = pauseRequest();
+  const holdRegistrationResponse = pauseRequest();
+  const unregisterTokens: Array<string | null> = [];
+  let replacementToken: string | undefined;
+  vi.stubGlobal("fetch", (async (url, init) => {
+    const req = new Request(url, init);
+    const pathname = new URL(req.url).pathname;
+    if (pathname === INTERNAL_PATH + "/unregister") unregisterTokens.push(req.headers.get(REGISTRATION_HEADER));
+    const res = await daemon.app.request(req);
+    if (pathname === INTERNAL_PATH + "/register" && req.headers.get("Authorization") === "Bearer new-bearer" && res.ok) {
+      replacementToken = (await res.clone().json()).registrationToken;
+      allocated.resume();
+      await holdRegistrationResponse.waiting;
+    }
+    return res;
+  }) as typeof globalThis.fetch);
+  const client = new DaemonClient(PORT, SESSION, fx.dir, "old-bearer");
+  await client.register({ expectedProjectRoot: fx.dir });
+
+  daemon = startDaemon("new-bearer");
+  writeDiscovery("new-bearer");
+  const sibling = await daemon.app.request(INTERNAL_PATH + "/register", {
+    method: "POST",
+    headers: { Authorization: "Bearer new-bearer", "Content-Type": "application/json" },
+    body: JSON.stringify({ expectedProjectRoot: fx.dir }),
+  });
+  expect(sibling.status).toBe(200);
+  const { registrationToken: siblingToken } = await sibling.json();
+
+  const read = client.getArtifacts();
+  let leaving: Promise<void>;
+  try {
+    await Promise.race([
+      allocated.waiting,
+      read.then(() => { throw new Error("Expected the wrapper to re-register"); }),
+    ]);
+    expect(daemon.registry.resolveToken(replacementToken)?.sessionId).toBe(SESSION);
+    leaving = client.unregister();
+  } finally {
+    holdRegistrationResponse.resume();
+  }
+  await Promise.all([read, leaving]);
+
+  expect(unregisterTokens).toEqual([replacementToken]);
+  expect(daemon.registry.resolveToken(replacementToken)).toBeUndefined();
+  expect(daemon.registry.resolveToken(siblingToken)?.sessionId).toBe(SESSION);
+});
+
 it.each(["port", "projectRoot"] as const)("does not replay a bearer discovered for a different %s", async (field) => {
   let daemon = startDaemon("old-bearer");
   const authorizations: Array<string | null> = [];
