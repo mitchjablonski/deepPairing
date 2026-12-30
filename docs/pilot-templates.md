@@ -29,15 +29,16 @@ placeholders, not observations or claims that the pilot has started.
 
 - Purpose, duration, requested fields, and voluntary participation explained:
 - Existing model-provider data flow for the participant's agent explained:
-- Local files explained: project `.deeppairing/sessions/*` and
-  `.deeppairing/daemon.log`, generated HTML in `.deeppairing/exports/`;
+- Local files explained: project `.deeppairing/sessions/*`,
+  `.deeppairing/daemon.log`, `.deeppairing/metrics.json`, plugin-path
+  `.deeppairing/server.log`, and generated HTML in `.deeppairing/exports/`;
   global `~/.deeppairing/philosophy/v1.json` and
   `~/.deeppairing/projects.json`:
 - Local files stay on participant's machine unless they choose to send/export;
   pilot does not collect them; stricter no-local-export default vs #434 explained:
 - `/deeppairing:share` creates HTML with diffs by default; HTML export
   explicitly requests code omission via `export_session` with
-  `includeCode: false`, without requiring a separate CLI; remaining narrative/
+  `format: "html"` and `includeCode: false`, without requiring a separate CLI; remaining narrative/
   metadata inspected before sharing; study exports still require an approved
   amendment and specific consent; `/deeppairing:post-pr` uses participant's
   GitHub identity:
@@ -47,7 +48,8 @@ placeholders, not observations or claims that the pilot has started.
 - Linked worktrees, if applicable: inventory, snapshot and cleanup in both
   the active worktree and main checkout explained. The plugin can install
   its checkpoint hook even when attaching to an existing daemon.
-- Plugin path: `.deeppairing/hooks/checkpoint.mjs`, its row in
+- Plugin path: `.deeppairing/server.log`, `.deeppairing/metrics.json`,
+  `.deeppairing/hooks/checkpoint.mjs`, its row in
   `.claude/settings.local.json`, the `.gitignore` line and
   `.deeppairing/hooks-state.json` explained:
 - Standalone path only: the instruction file and block `setup-agent` writes,
@@ -88,13 +90,15 @@ placeholders, not observations or claims that the pilot has started.
   cleanup checks for each affected location using labels only:
 - Plugin footprint inventory before the pilot (existed / absent / n/a):
   `.deeppairing/`; `.deeppairing/preferences.json`;
+  `.deeppairing/metrics.json`; `.deeppairing/server.log`;
   `.deeppairing/hooks/checkpoint.mjs`; `.gitignore` line;
   `.claude/`; checkpoint row in `.claude/settings.local.json`:
 - Plugin footprint after the pilot (added / removed / left at participant's
   choice / could not isolate):
 - Standalone footprint inventory before the pilot (existed / absent / n/a):
   instruction file; deepPairing block; `.deeppairing/`;
-  `.deeppairing/preferences.json`; `.deeppairing/hooks/`;
+  `.deeppairing/preferences.json`; `.deeppairing/metrics.json`;
+  `.deeppairing/hooks/`;
   `.gitignore` line; `.claude/` and `.claude/settings.local.json`;
   `~/.deeppairing/projects.json` entry; participant kept local backups:
 - Standalone footprint after the pilot (added / removed / left at

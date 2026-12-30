@@ -51,7 +51,11 @@ which one each participant used.
   https://github.com/mitchjablonski/deepPairing`, then
   `/plugin install deeppairing@deeppairing`. The marketplace installs from the
   repository's default branch. Use the active installation's local records
-  to establish the installed plugin version and source commit. If the commit
+  to establish the installed plugin version and source commit. Note that
+  `claude-plugin/.claude-plugin/plugin.json` carries the product version,
+  whereas `.claude-plugin/marketplace.json`'s `metadata.version` is not the
+  release version, and no file inside the plugin tree records the release
+  commit SHA. If the commit
   is missing or uncertain, mark it unverifiable and pause. Neither a matching
   label nor the current branch or tag proves which revision was installed.
   Record any difference from the tag commit and apply the stopping rules.
@@ -134,7 +138,9 @@ differences per participant separately from protocol deviations.
 - **Slash commands and stances.** `/deeppairing:share`, `/deeppairing:post-pr`
   and `/deeppairing:reject` come from the Claude Code plugin. On any path, a
   participant can record a stance from a terminal with
-  `deeppairing stance add <what> -- <why>`. It adds to the same project-local
+  `npx -y -p @deeppairing/mcp-server@<version> deeppairing stance add <what> -- <why>`
+  (omitting `--track-latest`). Neither install path puts a bare `deeppairing`
+  binary on `PATH`. It adds to the same project-local
   list the gate reads, and needs the project's `.deeppairing/` to exist.
 - **Daemon lifetime.** Some agent harnesses end background processes when a
   shell call returns. The guide tells such agents to run `deeppairing serve`
@@ -358,8 +364,11 @@ agent still sends content to that agent's model provider; local deepPairing
 storage is not a promise that agent input never leaves the machine.
 
 Explain the local deepPairing files participants may see: per project,
-`.deeppairing/sessions/*` contains session records and
-`.deeppairing/daemon.log` contains daemon logs; generated HTML pages are stored
+`.deeppairing/sessions/*` contains session records,
+`.deeppairing/daemon.log` contains daemon logs,
+`.deeppairing/metrics.json` records local activity counters, and on the
+plugin path `.deeppairing/server.log` contains MCP server logs; generated
+HTML pages are stored
 under `.deeppairing/exports/`; across projects,
 `~/.deeppairing/philosophy/v1.json` is the local ledger and
 `~/.deeppairing/projects.json` is the project registry. These stay on the
@@ -370,7 +379,8 @@ self-contained HTML page that includes code diffs by default, and
 identity. During the pilot, participants should not use either on employer
 code unless that is already their normal, permitted practice. For an HTML
 export, explicitly ask `/deeppairing:share` to omit code so its `export_session`
-call uses `includeCode: false`. The marketplace workflow does not require a
+call uses `format: "html"` and `includeCode: false` (without `format: "html"`,
+`export_session` returns Markdown inline and writes no file). The marketplace workflow does not require a
 separately installed `dp export html` CLI. This omits code diffs, not all
 potentially identifying narrative or metadata: still inspect the generated
 page before sharing. The study's no-export default remains unchanged; creating
@@ -409,7 +419,8 @@ The standalone path also writes local files.
 - It changes only the text between `<!-- deeppairing:start -->` and
   `<!-- deeppairing:end -->`, or appends that block. A Cursor rule without
   frontmatter also gets a short header. Before changing an existing file, it
-  copies it to `<file>.deeppairing-backup-<timestamp>` beside it. It writes through a
+  copies it to `<file>.deeppairing-backup-<timestamp>` beside it (an up-to-date
+  rerun leaves the file unchanged and creates no backup). It writes through a
   temporary `<file>.deeppairing-tmp-<pid>-<random>` file, which a failed write
   removes.
 - `setup-agent` writes no MCP configuration, such as `.codex/config.toml` or
@@ -422,8 +433,9 @@ The standalone path also writes local files.
   absent, and appends a `.deeppairing/` line to an existing `.gitignore`. It
   never creates a `.gitignore`.
 - Inside `.deeppairing/`, the daemon writes `daemon.json` (port, process ID
-  and, on most file systems, a local access token), `daemon.log` and
-  `sessions/*`. A recorded rejection or stance writes `preferences.json`. The
+  and, on most file systems, a local access token), `daemon.log`,
+  `metrics.json` and `sessions/*` (the plugin path also writes `server.log`).
+  A recorded rejection or stance writes `preferences.json`. The
   daemon also records the project in `~/.deeppairing/projects.json`.
 - Where the file system ignores file modes, the token goes to a per-user file
   instead: `deeppairing/<hash>.json` under `$XDG_RUNTIME_DIR`, or else under
@@ -433,7 +445,10 @@ The standalone path also writes local files.
   `preflight.mjs` and `stance-allow-ask.sh` under `.deeppairing/hooks/`, and
   adds matching rows to `.claude/settings.local.json`. It takes no backup of
   that settings file. Without `.claude/`, it skips this step.
-- `deeppairing doctor --fix` can also change files, for example the
+- `doctor --fix` (run via
+  `npx -y -p @deeppairing/mcp-server@<version> deeppairing doctor --fix` on the
+  standalone path, or `node "<installed>/claude-plugin/server/doctor.mjs" --fix`
+  on the plugin path) can also change files, for example the
   `.gitignore` line, `daemon.json` or hook settings. Record any use as a
   support event.
 - `npx` keeps the downloaded packages in npm's own cache. That cache belongs
@@ -473,7 +488,9 @@ it was installed for this pilot. If it was installed before the pilot, do not
 require uninstalling that pre-existing workflow: restore its pre-pilot
 state/preferences or leave it installed at the participant's choice. Once
 each affected store is quiescent, remove only pilot-created records: delete
-pilot session files, remove only the pilot's daemon-log entries, and surgically
+pilot session files, remove only the pilot's daemon-log entries (and
+plugin `server.log` entries, plus pilot-only `metrics.json` if the pilot
+created it), and surgically
 remove pilot-created ledger/registry entries. Remove exactly the entries the
 pilot owns, and nothing else.
 
