@@ -7,7 +7,7 @@ permissions:
 jobs:
   compare:
     timeout-minutes: 14
-    runs-on: ubuntu-24.04
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,6 +27,7 @@ jobs:
         with:
           node-version: 22
       - name: Prepare frozen Chromium driver only
+        shell: bash
         run: |
           node -v
           test "$(pnpm -v)" = 10.33.0
@@ -34,7 +35,7 @@ jobs:
           git -C candidate rev-parse HEAD
           grep -h '^  mermaid@' {baseline,candidate}/pnpm-lock.yaml
           pnpm install --frozen-lockfile --ignore-scripts
-          pnpm --filter @deeppairing/mcp-server exec playwright install --with-deps chromium
+          pnpm --filter @deeppairing/mcp-server exec playwright install chromium
       - name: Reopen the same project on the upgraded packaged daemon
         timeout-minutes: 4
         run: node packages/mcp-server/compare-mermaid.mjs

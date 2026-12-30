@@ -22,7 +22,9 @@ let previous;
 let saved;
 async function check(which) {
   const proc = spawn(process.execPath,[resolve(which,"claude-plugin/server/daemon.js")], {
-    cwd:root,stdio:"ignore",env:{PATH:process.env.PATH,HOME:home,DEEPPAIRING_PROJECT_ROOT:root,DEEPPAIRING_NO_OPEN:"1"},
+    cwd:root,stdio:"ignore",env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,
+      HOME:home,USERPROFILE:home,TEMP:home,TMP:home,APPDATA:home,LOCALAPPDATA:home,
+      DEEPPAIRING_PROJECT_ROOT:root,DEEPPAIRING_NO_OPEN:"1"},
   });
   const exit = once(proc,"exit");
   const page = await browser.newPage({viewport:{width:1440,height:1000},colorScheme:"dark"});
