@@ -1,4 +1,4 @@
-name: Dev tools rehearsal after Vite
+name: Compare dev-tool audit scopes
 on:
   push:
     branches: [codex/vite-cold-check-984]
@@ -7,137 +7,40 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: 16ec641f3020d29cdc7a4c6206090cc3fe32b0a9
-          persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          ref: 29e22481559eead11962cad0bb64ae793def0681
-          path: .candidate
+          ref: 7ba3b90759dd9d5d3e60d67b5c40c97eb356f6af
           persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-      - name: Resolve only the build tool on the hosted runner
+      - name: Compare advisory counts without installing tools
         run: |
           node -v
           test "$(pnpm --version)" = 10.33.0
           git rev-parse HEAD
-          git -C .candidate rev-parse HEAD
-          cp pnpm-lock.yaml "$RUNNER_TEMP/base-lock"
-          pnpm audit --prod --json > "$RUNNER_TEMP/prod-before" || test "$?" = 1
-          pnpm audit --json > "$RUNNER_TEMP/all-before" || test "$?" = 1
-          node -e 'if (require("./.candidate/packages/mcp-server/package.json").devDependencies.vite !== "8.4.6") process.exit(1)'
-          sed -i 's/"vite": "8.0.3"/"vite": "8.4.6"/' packages/mcp-server/package.json
-          for f in packages/mcp-server/web/vite.config.ts packages/vscode-extension/test/web-dist-assets.test.ts; do
-            cp ".candidate/$f" "$f"
-          done
-          pnpm install --ignore-scripts --lockfile-only --no-frozen-lockfile
-          if grep -Eq '^  vite@8\.(0|1)\.' pnpm-lock.yaml; then
-            cp pnpm-workspace.yaml "$RUNNER_TEMP/original.yaml"
-            printf '\noverrides:\n  "vite@8": "8.4.6"\n' >> pnpm-workspace.yaml
-            pnpm install --ignore-scripts --lockfile-only --no-frozen-lockfile
-            cp "$RUNNER_TEMP/original.yaml" pnpm-workspace.yaml
-            pnpm install --ignore-scripts --lockfile-only --no-frozen-lockfile
-          fi
-          grep -E '^  (vite|rolldown)@' pnpm-lock.yaml
-          git diff --stat
-          pnpm audit --prod --json > "$RUNNER_TEMP/prod-after" || test "$?" = 1
-          pnpm audit --json > "$RUNNER_TEMP/all-after" || test "$?" = 1
-          python3 - <<'PY'
-          from pathlib import Path
-          import re,os,json
-          tmp=Path(os.environ['RUNNER_TEMP'])
-          lock=Path('pnpm-lock.yaml').read_text()
-          for name in ['cross-spawn','fast-uri','dompurify','proxy-addr','mermaid','@hono/node-server','hono','@modelcontextprotocol/sdk','ws','zod']:
-            def versions(s):
-              return sorted(set(re.findall(r"^  '?"+re.escape(name)+r"@([\d.]+)'?:$",s,re.M)))
-            before,after=versions((tmp/'base-lock').read_text()),versions(lock)
-            print('protected',name,before,after)
-            assert before and before==after
-          for name,target in [('vite','8.4.6'),('rolldown','1.6.0')]:
-            actual=set(re.findall(r'(?<![\w/-])'+name+r'(?:@|: )([0-9.]+)',lock))
-            print('resolved',name,actual)
-            assert actual=={target}
-          for scope in ('prod','all'):
-            def audit(stage):
-              data=json.loads((tmp/(scope+'-'+stage)).read_text())
-              counts=data['metadata']['vulnerabilities']
-              rows={(a['module_name'],a.get('github_advisory_id') or str(a['id']),tuple(sorted(p for f in a.get('findings',[]) for p in f['paths']))) for a in data['advisories'].values()}
-              print('audit',scope,stage,counts,len(rows))
-              if scope=='prod':print('production findings',rows)
-              return rows
-            old,new=audit('before'),audit('after')
-            print('changed or added advisories',[(m,i) for m,i,p in new-old])
-            if scope=='prod': assert old==new
-          PY
-      - name: Rehearse same-major lint and test updates in isolation
-        run: |
-          cp pnpm-lock.yaml "$RUNNER_TEMP/vite-lock"
-          git add pnpm-lock.yaml packages/mcp-server/package.json
-          pnpm --recursive --include-workspace-root update --lockfile-only --ignore-scripts eslint typescript-eslint eslint-plugin-react-hooks vitest happy-dom
-          git diff --stat
-          git diff -- '*package.json'
-          git diff --check
-          git diff --binary -- '*package.json' pnpm-lock.yaml > "$RUNNER_TEMP/tooling.patch"
-          pnpm audit --prod --json > "$RUNNER_TEMP/prod-tools" || test "$?" = 1
-          pnpm audit --json > "$RUNNER_TEMP/all-tools" || test "$?" = 1
-          python3 - <<'PY'
-          import os,json,re
-          from pathlib import Path
-          tmp=Path(os.environ['RUNNER_TEMP'])
-          for stage in ('after','tools'):
-            def rows(scope):
-              data=json.loads((tmp/(scope+'-'+stage)).read_text())
-              return {(a['module_name'],a.get('github_advisory_id',str(a['id']))) for a in data['advisories'].values()}
-            prod,allrows=rows('prod'),rows('all')
-            print(stage,len(prod),len(allrows),sorted(allrows))
-            if stage=='after': original=prod
-            else: assert prod==original
-          for name in ['vite','rolldown','mermaid','hono','@hono/node-server','ws','zod','dompurify','@modelcontextprotocol/sdk']:
-            def versions(f):
-              return set(re.findall(r"^  '?"+re.escape(name)+r"@([\d.]+)'?:$",f.read_text(),re.M))
-            assert versions(tmp/'vite-lock')==versions(Path('pnpm-lock.yaml')),name
-          PY
-          mkdir "$RUNNER_TEMP/evidence"
-          cp "$RUNNER_TEMP/tooling.patch" "$RUNNER_TEMP/vite-lock" "$RUNNER_TEMP/evidence/"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tool-delta
-          path: ${{ runner.temp }}/evidence/
-          retention-days: 1
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm build
-      - run: pnpm test
-      - name: Compare actual entries and preloads
-        run: |
-          node --input-type=module <<'NODE'
-          import {execFileSync} from 'node:child_process';
-          import {readFileSync} from 'node:fs';
-          import {gzipSync} from 'node:zlib';
-          for (const base of [true,false]) {
-            const read = file => base ? execFileSync('git',['show','HEAD:claude-plugin/server/web/'+file],{maxBuffer:16e6}) : readFileSync('claude-plugin/server/web/'+file);
-            const html=read('index.html').toString();
-            const names=[...html.matchAll(/(?:href|src)="\/(assets\/[^"]+\.js)"/g)].map(m=>m[1]);
-            let total=0;
-            for (const name of new Set(names)) {
-              const buf=read(name), gzip=gzipSync(buf).length;
-              total+=gzip;
-              console.log(base?'main':'candidate',name,buf.length,gzip,buf.includes('ZodError')?'ZodError':'');
-            }
-            console.log('Initial JS gzip',total);
+          compare() {
+            pnpm audit --json > "$RUNNER_TEMP/$1.json" || test "$?" = 1
+            pnpm audit --prod --json > "$RUNNER_TEMP/$1-prod.json" || test "$?" = 1
+            git diff --stat
+            git diff -- '*package.json'
           }
-          NODE
-      - uses: actions/upload-artifact@v4
-        with:
-          name: vite-server
-          path: claude-plugin/server/
-          retention-days: 1
-      - run: pnpm --filter deeppairing-vscode --fail-if-no-match exec vitest run test/web-dist-assets.test.ts
-      - run: git diff --exit-code --stat -- claude-plugin/server ':(exclude)claude-plugin/server/web/**'
+          compare tools
+          pnpm -r --include-workspace-root update --ignore-scripts --lockfile-only turbo tsx
+          compare runners
+          pnpm -r --include-workspace-root update --ignore-scripts --lockfile-only --depth Infinity browserslist baseline-browser-mapping semver parse5 source-map-js
+          compare transitive
+          python3 - <<'PY'
+          from pathlib import Path
+          import os,json
+          tmp=Path(os.environ['RUNNER_TEMP'])
+          for tag in ['tools','runners','transitive']:
+            for suffix in ['','-prod']:
+              a=json.loads((tmp/(tag+suffix+'.json')).read_text())['advisories']
+              print(tag+suffix,len(a),len(set((i['module_name'],i['github_advisory_id']) for i in a.values())))
+              for v in a.values():
+                print(v['module_name'],v['github_advisory_id'],v.get('patched_versions'),v['findings'][0]['paths'][0][:180])
+          PY
