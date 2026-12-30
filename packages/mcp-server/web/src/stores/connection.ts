@@ -77,8 +77,8 @@ interface ActiveSession {
    *  ("open" or "closing"; an ended review leaves the catalog). Drives the
    *  End review control. Old daemons omit it. */
   reviewState?: "open" | "closing";
-  /** Present only while two agents are working in this one session. */
-  sharedByAgents?: true;
+  /** Present only while more than one connection recently used this session. */
+  sharedConnections?: true;
 }
 
 /**
@@ -1582,7 +1582,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
                 p.live === n.live &&
                 // #711 — drives the End review control.
                 p.reviewState === n.reviewState &&
-                p.sharedByAgents === n.sharedByAgents
+                p.sharedConnections === n.sharedConnections
               );
             });
           if (!same) set({ activeSessions: next });

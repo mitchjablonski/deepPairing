@@ -62,7 +62,7 @@ import {
   type PreconditionCheck,
 } from "../mcp/proposal-resolution.js";
 
-/** An agent counts as working for this long after it last presented or picked up feedback. */
+/** A connection counts as recently used for this long after it last presented or was handed feedback. */
 export const SHARED_SESSION_WINDOW_MS = 30 * 60 * 1000;
 
 /** D1 + rev 3 amendment: an unused allowance never outlives 72 hours. */
@@ -89,8 +89,10 @@ interface Registration {
   sessionId: string;
   registeredAt: number;
   token: string;
-  /** When this wrapper last presented an artifact or picked up feedback. */
+  registeredSeq: number;
+  /** When this connection last presented an artifact or was handed feedback. */
   workedAt?: number;
+  workedSeq?: number;
 }
 
 interface BlockBinding {
@@ -206,6 +208,8 @@ const iso = (ms: number) => new Date(ms).toISOString();
 export class StanceExceptionRegistry {
   private readonly registrations = new Map<string, Registration>();
   private readonly byToken = new Map<string, string>();
+  /** Orders registrations and use, independent of the clock. */
+  private connectionSeq = 0;
   private readonly blocks = new Map<string, BlockBinding>();
   /** Events this registry prepared; only these produce grantable bindings. */
   private readonly prepared = new WeakSet<object>();
@@ -237,7 +241,7 @@ export class StanceExceptionRegistry {
     }
     const registrationId = `reg_${this.deps.instanceId}_${randomBytes(8).toString("hex")}`;
     const token = randomBytes(32).toString("hex");
-    this.registrations.set(registrationId, { registrationId, sessionId, registeredAt: this.now(), token });
+    this.registrations.set(registrationId, { registrationId, sessionId, registeredAt: this.now(), registeredSeq: ++this.connectionSeq, token });
     this.byToken.set(token, registrationId);
     return { registrationId, registrationToken: token };
   }
@@ -267,28 +271,31 @@ export class StanceExceptionRegistry {
     return false;
   }
 
-  /** A wrapper presented an artifact or picked up feedback. */
+  /** A connection presented an artifact or was handed feedback. */
   noteWork(sessionId: string, token: string | undefined): void {
     const reg = this.resolveToken(token);
-    if (reg?.sessionId === sessionId) reg.workedAt = this.now();
+    if (reg?.sessionId !== sessionId) return;
+    reg.workedAt = this.now();
+    reg.workedSeq = ++this.connectionSeq;
   }
 
   /**
-   * Two agents are working in one session (clients that give us no
-   * conversation id share the fallback session).
+   * More than one connection recently used this session. It says nothing about
+   * how many agents or conversations are behind them: agents can share one MCP
+   * process, and one client can open several.
    *
    * Counting registrations isn't enough: a killed wrapper never unregisters,
-   * so a restart leaves its old one behind. Require the OLDER wrapper to have
-   * worked after the newer one registered, which a dead one can't do. Agents
-   * behind one MCP process share a registration and can't be told apart here.
+   * so a restart leaves its old one behind. Require the OLDER connection to
+   * have been used after the newer one registered, which a dead one can't be.
+   * The sequence orders events (the clock can tie); the clock only expires them.
    */
-  hasConcurrentAgents(sessionId: string): boolean {
+  hasSharedConnections(sessionId: string): boolean {
     const since = this.now() - SHARED_SESSION_WINDOW_MS;
     // Map order is registration order.
-    const working = [...this.registrations.values()].filter(
+    const used = [...this.registrations.values()].filter(
       (r) => r.sessionId === sessionId && r.workedAt !== undefined && r.workedAt >= since,
     );
-    return working.some((older, i) => working.slice(i + 1).some((newer) => older.workedAt! >= newer.registeredAt));
+    return used.some((older, i) => used.slice(i + 1).some((newer) => older.workedSeq! > newer.registeredSeq));
   }
 
   private dropRegistration(reg: Registration): void {

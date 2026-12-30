@@ -179,7 +179,7 @@ export class DaemonClient implements IStore {
    * register binding lacks expectedProjectRoot (AA6.4 — never silently
    * rebind to a possibly-wrong project), or when re-adoption fails.
    */
-  private async recoverDaemonConnection(): Promise<boolean> {
+  private async recoverDaemonConnection(sentWith: string | undefined): Promise<boolean> {
     if (!this.projectRoot) return false;
     if (this.lastRegisterMeta && !this.lastRegisterMeta.expectedProjectRoot) return false;
     try {
@@ -198,7 +198,7 @@ export class DaemonClient implements IStore {
       this.livePort = info.port;
       this.baseUrl = `http://localhost:${info.port}/api/internal/sessions/${this.sessionId}`;
       // Re-adopt the daemon without turning a standalone review into a wrapper.
-      if (!isStandaloneSessionId(this.sessionId)) await this.register(this.lastRegisterMeta);
+      if (!isStandaloneSessionId(this.sessionId)) await this.reregister(sentWith);
       return true;
     } catch {
       return false;
@@ -244,7 +244,8 @@ export class DaemonClient implements IStore {
     const extraHeaders: Record<string, string> = {};
     if (this.projectHash) extraHeaders["X-Project-Hash"] = this.projectHash;
     if (this.authToken) extraHeaders["Authorization"] = `Bearer ${this.authToken}`;
-    if (this.registrationToken) extraHeaders["X-DeepPairing-Registration"] = this.registrationToken;
+    const sentWith = this.registrationToken;
+    if (sentWith) extraHeaders["X-DeepPairing-Registration"] = sentWith;
     const initWithHash = {
       ...init,
       headers: { ...(init.headers ?? {}), ...extraHeaders },
@@ -262,7 +263,7 @@ export class DaemonClient implements IStore {
       // before surfacing anything, so a tool call doesn't fail with a raw
       // "socket connection closed unexpectedly".
       if (!isRetry) {
-        const recovered = await this.recoverDaemonConnection();
+        const recovered = await this.recoverDaemonConnection(sentWith);
         if (recovered) return this.request<T>(path, init, true);
       }
       throw new Error(
@@ -329,7 +330,7 @@ export class DaemonClient implements IStore {
           `Pass expectedProjectRoot to register() before issuing requests.`,
         );
       }
-      await this.register(this.lastRegisterMeta);
+      await this.reregister(sentWith);
       // AA2 — notify the daemon (which broadcasts daemon_resumed to WS
       // clients) so the companion UI knows to refetch state. Fire-and-
       // forget — recovery shouldn't fail just because the broadcast
@@ -380,6 +381,20 @@ export class DaemonClient implements IStore {
   }
 
   // --- Session lifecycle ---
+
+  private reregistering: Promise<void> | undefined;
+
+  /**
+   * Re-register once however many requests failed together. Each one
+   * registering separately would leave this single wrapper holding several
+   * registrations. A request sent with an older token than the current one
+   * was already recovered by a sibling, so it only needs its retry.
+   */
+  private async reregister(sentWith: string | undefined): Promise<void> {
+    if (this.registrationToken !== sentWith) return;
+    this.reregistering ??= this.register(this.lastRegisterMeta).finally(() => { this.reregistering = undefined; });
+    await this.reregistering;
+  }
 
   /**
    * Y3' — `expectedProjectRoot` is the directory the wrapper was spawned for.

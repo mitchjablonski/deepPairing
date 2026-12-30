@@ -2,14 +2,14 @@ import { useState } from "react";
 import { useConnectionStore } from "../stores/connection";
 
 /**
- * Two agents are working in the session this tab shows. Some clients give us
- * no conversation id, so we can't separate them; say so instead of letting a
- * reply reach the wrong agent unnoticed. Dismissal lasts for this tab.
+ * More than one connection recently used the session this tab shows. Some
+ * clients give us no conversation id, so we can't separate them, or tell
+ * deliberate sharing from an accident. Dismissal lasts for this tab.
  */
 export function SharedSessionBanner() {
   const sessionId = useConnectionStore((s) => s.sessionId);
   const shared = useConnectionStore((s) =>
-    s.activeSessions.some((x) => x.sessionId === s.sessionId && x.sharedByAgents === true));
+    s.activeSessions.some((x) => x.sessionId === s.sessionId && x.sharedConnections === true));
   const [dismissedFor, setDismissedFor] = useState<string | null>(null);
   if (!sessionId || !shared || dismissedFor === sessionId) return null;
   return (
@@ -19,8 +19,8 @@ export function SharedSessionBanner() {
       data-testid="shared-session-banner"
     >
       <span className="min-w-0 text-2xs text-text-primary">
-        Two agents are working in this session, so their work is mixed here and either one may pick up your replies.
-        To keep them apart, finish with one before using the other.
+        Multiple connections recently used this session, so work and replies may be shared.
+        If you expected separate reviews, use one connection at a time.
       </span>
       <button
         type="button"

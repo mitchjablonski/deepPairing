@@ -10,11 +10,14 @@ let now: number;
 let internal: ReturnType<typeof createDaemonRoutes>;
 let catalog: ReturnType<typeof createActiveSessionRoutes>;
 let n = 0;
+let tick = 1000;
+let sessions: Map<string, FileStore>;
 
 beforeEach(() => {
   fx = withGlobalStore("dp-shared-session-");
   now = Date.parse("2026-01-01T00:00:00Z");
-  const sessions = new Map<string, FileStore>();
+  tick = 1000;
+  sessions = new Map();
   const meta = new Map<string, SessionMeta>();
   const registry = new StanceExceptionRegistry({
     instanceId: "test", now: () => now, projectRoot: fx.dir, broadcast: () => {}, getStore: (id: string) => sessions.get(id),
@@ -27,12 +30,12 @@ beforeEach(() => {
   const active = new Set<string>();
   internal = createDaemonRoutes(sessions, meta, create, () => {}, undefined, fx.dir, undefined, active, registry);
   catalog = createActiveSessionRoutes(sessions, meta, undefined, active, undefined, undefined, undefined,
-    (id) => registry.hasConcurrentAgents(id));
+    (id) => registry.hasSharedConnections(id));
 });
 afterEach(() => fx.dispose());
 
 async function post(path: string, body: unknown, token?: string) {
-  now += 1000;
+  now += tick;
   const res = await internal.request(`/api/internal/sessions/s1${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { [REGISTRATION_HEADER]: token } : {}) },
@@ -43,9 +46,9 @@ async function post(path: string, body: unknown, token?: string) {
 }
 const join = async (splitMode = false) => (await post("/register", { splitMode })).registrationToken as string;
 const present = (token: string) => post("/artifacts", { id: `a${n++}`, type: "research", title: "t", content: {} }, token);
-const shared = async () => (await (await catalog.request("/api/active-sessions")).json()).sessions[0].sharedByAgents;
+const shared = async () => (await (await catalog.request("/api/active-sessions")).json()).sessions[0].sharedConnections;
 
-it("warns once both agents work after the second one joined", async () => {
+it("warns once both connections are used after the second one joined", async () => {
   const a = await join();
   await present(a);
   const b = await join();
@@ -55,11 +58,41 @@ it("warns once both agents work after the second one joined", async () => {
   expect(await shared()).toBe(true);
 });
 
-it("counts picking up feedback as work", async () => {
+it("counts a comment that is really handed over", async () => {
   const a = await join();
   const b = await join();
-  await post("/comments/acknowledge", { ids: [] }, a);
   await present(b);
+  sessions.get("s1")!.addComment({ id: "c1", artifactId: `a${n - 1}`, author: "human", content: "why?" });
+  await post("/comments/acknowledge", { ids: ["c1"] }, a);
+  expect(await shared()).toBe(true);
+});
+
+it("counts picking up only a verdict", async () => {
+  const a = await join();
+  const b = await join();
+  await present(b);
+  await post("/artifacts/status-changes/acknowledge", { ids: [`a${n - 1}`] }, a);
+  expect(await shared()).toBe(true);
+});
+
+it.each(["/comments/acknowledge", "/decisions/acknowledge", "/artifacts/status-changes/acknowledge"])(
+  "ignores an empty pickup on %s", async (path) => {
+    const a = await join();
+    const b = await join();
+    await present(b);
+    await post(path, { ids: [] }, a);
+    await post(path, {}, a);
+    expect(await shared()).toBeUndefined();
+  });
+
+it("orders events in the same millisecond on either side of a registration", async () => {
+  tick = 0;
+  const a = await join();
+  await present(a);
+  const b = await join();
+  await present(b);
+  expect(await shared()).toBeUndefined();
+  await present(a);
   expect(await shared()).toBe(true);
 });
 

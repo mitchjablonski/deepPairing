@@ -4,8 +4,8 @@ import { afterEach, expect, it } from "vitest";
 import { useConnectionStore } from "../../stores/connection";
 import { SharedSessionBanner } from "../SharedSessionBanner";
 
-const session = (sessionId: string, sharedByAgents?: true) =>
-  ({ sessionId, title: sessionId, project: "p", artifactCount: 1, ...(sharedByAgents ? { sharedByAgents } : {}) });
+const session = (sessionId: string, sharedConnections?: true) =>
+  ({ sessionId, title: sessionId, project: "p", artifactCount: 1, ...(sharedConnections ? { sharedConnections } : {}) });
 const initial = useConnectionStore.getState();
 afterEach(() => useConnectionStore.setState(initial, true));
 
@@ -14,7 +14,7 @@ it("shows only for the session on screen", () => {
   render(<SharedSessionBanner />);
   expect(screen.queryByRole("status")).toBeNull();
   act(() => useConnectionStore.setState({ sessionId: "s2" }));
-  expect(screen.getByRole("status")).toHaveTextContent("Two agents are working in this session");
+  expect(screen.getByRole("status")).toHaveTextContent("Multiple connections recently used this session");
 });
 
 it("stays dismissed for that session, but not for another", async () => {
