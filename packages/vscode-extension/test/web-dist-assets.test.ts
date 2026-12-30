@@ -68,7 +68,7 @@ describe("#765 webview font URLs", () => {
     const runtimeUrls: Array<{ importer: string; dependency: string }> = [];
     for (const importer of fs.readdirSync(assets).filter((f) => f.endsWith(".js"))) {
       const js = fs.readFileSync(path.join(assets, importer), "utf-8");
-      // Pinned Vite 8.0.3 stores preload dependencies in this JSON array.
+      // The pinned Vite build stores preload dependencies in this JSON array.
       // renderBuiltUrl(relative:true) supplies module-relative strings; the
       // separate preload helper resolves each against the importer's URL.
       for (const m of js.matchAll(/\b__vite__mapDeps\s*=\s*[^;\n]*?\.f\s*=\s*(\[[^\]]*\])/g)) {
