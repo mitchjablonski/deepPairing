@@ -359,6 +359,8 @@ export function createActiveSessionRoutes(
   /** #711 gate 5 — the durable End state of a standalone review owned by this
    *  project (undefined for every other session). Throws on a damaged marker. */
   reviewState?: (sessionId: string) => StandaloneReviewState | undefined,
+  /** Whether two agents are working in this one session. */
+  hasConcurrentAgents?: (sessionId: string) => boolean,
 ): Hono {
   const app = new Hono();
   app.onError((error, c) => {
@@ -417,6 +419,7 @@ export function createActiveSessionRoutes(
         // #460 — the sibling change signal (status changes + comments too).
         ...(sessionRevisions ? { revision: sessionRevisions.counts.get(id) ?? 0, revisionEpoch: sessionRevisions.epoch } : {}),
         ...(review ? { reviewState: review.state } : {}),
+        ...(hasConcurrentAgents?.(id) ? { sharedByAgents: true } : {}),
       }];
     });
     return c.json({
@@ -576,8 +579,13 @@ export function createDaemonRoutes(
       return standaloneCloseout.state(sid);
     }
   }
+  const AGENT_WORK = /^\/api\/internal\/sessions\/([a-zA-Z0-9_-]+)\/(?:artifacts|(?:comments|decisions)\/acknowledge)$/;
   app.use("/api/internal/sessions/*", async (c, next) => {
     await next();
+    if (c.req.method === "POST" && c.res.status < 400) {
+      const worked = c.req.path.match(AGENT_WORK)?.[1];
+      if (worked) stanceExceptions?.noteWork(worked, c.req.header(REGISTRATION_HEADER));
+    }
     // Exact standalone reads are silent. Guarded writers signal only while
     // they hold admission, before End could commit.
     if (c.res.status >= 400 || handledStandaloneActivity.has(c) || silentActivity.has(c) || (c.req.method === "POST" &&

@@ -1267,7 +1267,8 @@ export function createDaemon(deps: CreateDaemonDeps): Daemon {
   // daemon serving a DIFFERENT project could read this project's session list +
   // full state. Mounted on "/" like the other route groups.
   app.route("/", createActiveSessionRoutes(sessions, sessionMeta, daemonProjectHash, activeSessions, log, { epoch: revisionEpoch, counts: sessionRevisions },
-    (sessionId) => isStandaloneSessionForProject(sessionId, projectRoot) ? standaloneCloseout.state(sessionId) : undefined));
+    (sessionId) => isStandaloneSessionForProject(sessionId, projectRoot) ? standaloneCloseout.state(sessionId) : undefined,
+    (sessionId) => stanceExceptions.hasConcurrentAgents(sessionId)));
 
   // --- Serve static web UI ---
   // Extracted to http/static-ui.ts so the bootstrap-injection contract (the

@@ -51,6 +51,7 @@ import { SkillLoadBanner } from "./components/SkillLoadBanner";
 import { UnverifiedSessionEntries } from "./components/UnverifiedSessionEntries";
 import { ReviewEndedBanner } from "./components/ReviewEndedBanner";
 import { WebviewWritesBanner } from "./components/WebviewWritesBanner";
+import { SharedSessionBanner } from "./components/SharedSessionBanner";
 import { EndReviewControl } from "./components/EndReviewControl";
 import { useArtifactStore, scopedPendingArtifacts, scopedVisibleArtifacts } from "./stores/artifact";
 import { useReplayStore } from "./stores/replay";
@@ -1351,6 +1352,7 @@ function LiveApp() {
       {/* #711 gate 4 — the standalone review ended; writes are refused. */}
       <WebviewWritesBanner />
       <ReviewEndedBanner />
+      <SharedSessionBanner />
       {/* #711 — End review, for an open standalone review only (asks first). */}
       <EndReviewControl />
 

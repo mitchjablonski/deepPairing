@@ -62,6 +62,9 @@ import {
   type PreconditionCheck,
 } from "../mcp/proposal-resolution.js";
 
+/** An agent counts as working for this long after it last presented or picked up feedback. */
+export const SHARED_SESSION_WINDOW_MS = 30 * 60 * 1000;
+
 /** D1 + rev 3 amendment: an unused allowance never outlives 72 hours. */
 export const ALLOWANCE_CEILING_MS = 72 * 60 * 60 * 1000;
 /** Sent by DaemonClient on every request after /register (lower-cased). */
@@ -86,6 +89,8 @@ interface Registration {
   sessionId: string;
   registeredAt: number;
   token: string;
+  /** When this wrapper last presented an artifact or picked up feedback. */
+  workedAt?: number;
 }
 
 interface BlockBinding {
@@ -260,6 +265,30 @@ export class StanceExceptionRegistry {
   hasLiveRegistration(sessionId: string): boolean {
     for (const r of this.registrations.values()) if (r.sessionId === sessionId) return true;
     return false;
+  }
+
+  /** A wrapper presented an artifact or picked up feedback. */
+  noteWork(sessionId: string, token: string | undefined): void {
+    const reg = this.resolveToken(token);
+    if (reg?.sessionId === sessionId) reg.workedAt = this.now();
+  }
+
+  /**
+   * Two agents are working in one session (clients that give us no
+   * conversation id share the fallback session).
+   *
+   * Counting registrations isn't enough: a killed wrapper never unregisters,
+   * so a restart leaves its old one behind. Require the OLDER wrapper to have
+   * worked after the newer one registered, which a dead one can't do. Agents
+   * behind one MCP process share a registration and can't be told apart here.
+   */
+  hasConcurrentAgents(sessionId: string): boolean {
+    const since = this.now() - SHARED_SESSION_WINDOW_MS;
+    // Map order is registration order.
+    const working = [...this.registrations.values()].filter(
+      (r) => r.sessionId === sessionId && r.workedAt !== undefined && r.workedAt >= since,
+    );
+    return working.some((older, i) => working.slice(i + 1).some((newer) => older.workedAt! >= newer.registeredAt));
   }
 
   private dropRegistration(reg: Registration): void {
