@@ -1,4 +1,4 @@
-name: Vite cold comparison
+name: Dev tools rehearsal after Vite
 on:
   push:
     branches: [codex/vite-cold-check-984]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
         with:
@@ -75,14 +75,46 @@ jobs:
             print('changed or added advisories',[(m,i) for m,i,p in new-old])
             if scope=='prod': assert old==new
           PY
+      - name: Rehearse same-major lint and test updates in isolation
+        run: |
+          cp pnpm-lock.yaml "$RUNNER_TEMP/vite-lock"
+          git add pnpm-lock.yaml packages/mcp-server/package.json
+          pnpm --recursive --include-workspace-root update --lockfile-only --ignore-scripts eslint typescript-eslint eslint-plugin-react-hooks vitest happy-dom
+          git diff --stat
+          git diff -- '*package.json'
+          git diff --check
+          git diff --binary -- '*package.json' pnpm-lock.yaml > "$RUNNER_TEMP/tooling.patch"
+          pnpm audit --prod --json > "$RUNNER_TEMP/prod-tools" || test "$?" = 1
+          pnpm audit --json > "$RUNNER_TEMP/all-tools" || test "$?" = 1
+          python3 - <<'PY'
+          import os,json,re
+          from pathlib import Path
+          tmp=Path(os.environ['RUNNER_TEMP'])
+          for stage in ('after','tools'):
+            def rows(scope):
+              data=json.loads((tmp/(scope+'-'+stage)).read_text())
+              return {(a['module_name'],a.get('github_advisory_id',str(a['id']))) for a in data['advisories'].values()}
+            prod,allrows=rows('prod'),rows('all')
+            print(stage,len(prod),len(allrows),sorted(allrows))
+            if stage=='after': original=prod
+            else: assert prod==original
+          for name in ['vite','rolldown','mermaid','hono','@hono/node-server','ws','zod','dompurify','@modelcontextprotocol/sdk']:
+            def versions(f):
+              return set(re.findall(r"^  '?"+re.escape(name)+r"@([\d.]+)'?:$",f.read_text(),re.M))
+            assert versions(tmp/'vite-lock')==versions(Path('pnpm-lock.yaml')),name
+          PY
+          mkdir "$RUNNER_TEMP/evidence"
+          cp "$RUNNER_TEMP/tooling.patch" "$RUNNER_TEMP/vite-lock" "$RUNNER_TEMP/evidence/"
       - uses: actions/upload-artifact@v4
         with:
-          name: vite-lock
-          path: pnpm-lock.yaml
+          name: tool-delta
+          path: ${{ runner.temp }}/evidence/
           retention-days: 1
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -r why vite
+      - run: pnpm lint
+      - run: pnpm typecheck
       - run: pnpm build
+      - run: pnpm test
       - name: Compare actual entries and preloads
         run: |
           node --input-type=module <<'NODE'
