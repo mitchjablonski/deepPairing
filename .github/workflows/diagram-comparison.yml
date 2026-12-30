@@ -1,0 +1,40 @@
+name: Frozen Mermaid comparison
+on:
+  push:
+    branches: [codex/984-diagram-comparison]
+permissions:
+  contents: read
+jobs:
+  compare:
+    timeout-minutes: 14
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 97fe0bb00bbe6f03a7c84526bc919a8803601190
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 16ec641f3020d29cdc7a4c6206090cc3fe32b0a9
+          path: candidate
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Prepare frozen Chromium driver only
+        run: |
+          node -v
+          test "$(pnpm -v)" = 10.33.0
+          git -C baseline rev-parse HEAD
+          git -C candidate rev-parse HEAD
+          grep -h '^  mermaid@' {baseline,candidate}/pnpm-lock.yaml
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --filter @deeppairing/mcp-server exec playwright install --with-deps chromium
+      - name: Reopen the same project on the upgraded packaged daemon
+        timeout-minutes: 4
+        run: node packages/mcp-server/compare-mermaid.mjs
