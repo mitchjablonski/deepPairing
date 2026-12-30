@@ -2114,7 +2114,10 @@ export class FileStore implements IStore {
     return this.comments.filter((c) => !c.acknowledged).map((c) => ({ ...c }));
   }
 
-  acknowledgeComments(ids: string[], delivered?: CommentResolutionSnapshot[]): void {
+  // The daemon observes a pickup only when an acknowledgement actually lands.
+  // Report it once per batch, after any guarded write has succeeded.
+  acknowledgeComments(ids: string[], delivered?: CommentResolutionSnapshot[], onPickup?: () => void): void {
+    let pickedUp = false;
     if (delivered !== undefined) {
       const selected = new Set(ids);
       const snapshots = new Map(delivered.map((snapshot) => [snapshot.id, snapshot]));
@@ -2127,6 +2130,7 @@ export class FileStore implements IStore {
           // #727 — a snapshot without the field comes from an older client:
           // no re-anchor check (its ack lands, as it did before).
           if (snapshot.reanchors === undefined || snapshot.reanchors === count) {
+            if (!comment.acknowledged) pickedUp = true;
             comment.acknowledged = true;
             if (count > 0) comment.reanchorsSeen = count;
             continue;
@@ -2139,15 +2143,18 @@ export class FileStore implements IStore {
           if (seen > 0) comment.reanchorsSeen = seen;
         }
       });
+      if (pickedUp) onPickup?.();
       return;
     }
     for (const c of this.comments) {
       if (!ids.includes(c.id)) continue;
+      if (!c.acknowledged) pickedUp = true;
       c.acknowledged = true;
       const count = Array.isArray(c.reanchors) ? c.reanchors.length : 0;
       if (count > 0) c.reanchorsSeen = count;
     }
     this.scheduleFlush();
+    if (pickedUp) onPickup?.();
   }
 
   /** Run guarded settlement against the latest comment state under the same lock
@@ -2437,17 +2444,21 @@ export class FileStore implements IStore {
    * check_feedback has surfaced them once. Mirrors acknowledgeComments /
    * acknowledgeDecisions exactly (same loop + same debounced flush).
    */
-  acknowledgeStatusChanges(ids: string[]): void {
+  acknowledgeStatusChanges(ids: string[], onPickup?: () => void): void {
     // #338 (P2) — the flag lives on the artifact record, a frozen lane: an
     // acknowledgement this writer can never persist must refuse up front, or
     // the route returns 200 while disk keeps reporting the notice.
     this.assertAuthorizationReadable();
+    let pickedUp = false;
     for (const a of this.artifacts) {
       if (ids.includes(a.id)) {
-        (a as { statusChangeUnreported?: boolean }).statusChangeUnreported = false;
+        const notice = a as { statusChangeUnreported?: boolean };
+        if (notice.statusChangeUnreported === true) pickedUp = true;
+        notice.statusChangeUnreported = false;
       }
     }
     this.scheduleFlush();
+    if (pickedUp) onPickup?.();
   }
 
   /**
@@ -3778,14 +3789,17 @@ export class FileStore implements IStore {
     );
   }
 
-  acknowledgeDecisions(decisionIds: string[]): void {
+  acknowledgeDecisions(decisionIds: string[], onPickup?: () => void): void {
     // #338 (P2) — refuse BEFORE mutating, not via the route's later guarded read.
     this.assertAuthorizationReadable();
+    let pickedUp = false;
     for (const id of decisionIds) {
       const dec = this.decisions.get(id);
+      if (dec?.response && !dec.acknowledged && !this.pendingResolutions.has(id)) pickedUp = true;
       if (dec) dec.acknowledged = true;
     }
     this.scheduleFlush();
+    if (pickedUp) onPickup?.();
   }
 
   // --- Plan Reviews ---

@@ -46,7 +46,10 @@ async function post(path: string, body: unknown, token?: string) {
 }
 const join = async (splitMode = false) => (await post("/register", { splitMode })).registrationToken as string;
 const present = (token: string) => post("/artifacts", { id: `a${n++}`, type: "research", title: "t", content: {} }, token);
-const shared = async () => (await (await catalog.request("/api/active-sessions")).json()).sessions[0].sharedConnections;
+const shared = async () => {
+  const { sessions } = await (await catalog.request("/api/active-sessions")).json();
+  return sessions.find((s: { sessionId: string }) => s.sessionId === "s1").sharedConnections;
+};
 
 it("warns once both connections are used after the second one joined", async () => {
   const a = await join();
@@ -58,12 +61,12 @@ it("warns once both connections are used after the second one joined", async () 
   expect(await shared()).toBe(true);
 });
 
-it("counts a comment that is really handed over", async () => {
+it.each([false, true])("counts a comment that is really handed over (guarded: %s)", async (guarded) => {
   const a = await join();
   const b = await join();
   await present(b);
   sessions.get("s1")!.addComment({ id: "c1", artifactId: `a${n - 1}`, author: "human", content: "why?" });
-  await post("/comments/acknowledge", { ids: ["c1"] }, a);
+  await post("/comments/acknowledge", { ids: ["c1"], delivered: guarded ? [{ id: "c1" }] : undefined }, a);
   expect(await shared()).toBe(true);
 });
 
@@ -71,19 +74,78 @@ it("counts picking up only a verdict", async () => {
   const a = await join();
   const b = await join();
   await present(b);
-  await post("/artifacts/status-changes/acknowledge", { ids: [`a${n - 1}`] }, a);
+  const store = sessions.get("s1")!;
+  const id = `a${n - 1}`;
+  const ack = () => post("/artifacts/status-changes/acknowledge", { ids: [id] }, a);
+  await ack(); // A draft has no human verdict to pick up.
+  expect(await shared()).toBeUndefined();
+  store.updateArtifactStatus(id, "approved", "ui_approve_button");
+  expect(store.getUnacknowledgedStatusChanges()).toHaveLength(1);
+  await ack();
+  expect(store.getUnacknowledgedStatusChanges()).toHaveLength(0);
   expect(await shared()).toBe(true);
 });
 
+it("ignores stale comment delivery and replay of a settled batch", async () => {
+  const a = await join();
+  const b = await join();
+  await present(b);
+  const store = sessions.get("s1")!;
+  store.addComment({ id: "c1", artifactId: `a${n - 1}`, author: "human", content: "why?" });
+  const ack = (token: string, resolvedAt?: string) => post("/comments/acknowledge",
+    { ids: ["c1"], delivered: [{ id: "c1", resolvedAt }] }, token);
+  await ack(a, "2026-01-01T12:00:00Z");
+  expect(store.getUnacknowledgedComments()).toHaveLength(1);
+  expect(await shared()).toBeUndefined();
+  await ack(b);
+  expect(store.getUnacknowledgedComments()).toHaveLength(0);
+  await ack(a);
+  expect(await shared()).toBeUndefined();
+});
+
+it("only counts a resolved decision on its first pickup", async () => {
+  const a = await join();
+  const b = await join();
+  await present(b);
+  const store = sessions.get("s1")!;
+  store.recordDecisionRequest({ decisionId: "pick", artifactId: `a${n - 1}`, context: "Which?", options: [{ id: "a", title: "A" }] });
+  store.resolveDecision("pick", "a", "Fits");
+  const ack = () => post("/decisions/acknowledge", { ids: ["pick"] }, a);
+  await ack();
+  expect(await shared()).toBe(true);
+  now += SHARED_SESSION_WINDOW_MS;
+  await present(b);
+  await ack();
+  expect(await shared()).toBeUndefined();
+});
+
 it.each(["/comments/acknowledge", "/decisions/acknowledge", "/artifacts/status-changes/acknowledge"])(
-  "ignores an empty pickup on %s", async (path) => {
+  "ignores empty and unknown pickups on %s", async (path) => {
     const a = await join();
     const b = await join();
     await present(b);
     await post(path, { ids: [] }, a);
     await post(path, {}, a);
+    await post(path, { ids: ["unknown"] }, a);
     expect(await shared()).toBeUndefined();
   });
+
+it("ignores missing, unregistered and other-session tokens", async () => {
+  const old = await join();
+  await post("/unregister", {}, old);
+  const a = await join();
+  const b = await join();
+  await present(b);
+  const other = await internal.request("/api/internal/sessions/s2/register", { method: "POST", body: "{}" });
+  const otherToken = (await other.json()).registrationToken;
+  expect(otherToken).toBeTruthy();
+  for (const token of [undefined, old, otherToken]) {
+    await post("/artifacts", { id: `a${n++}`, type: "research", title: "t", content: {} }, token);
+    expect(await shared()).toBeUndefined();
+  }
+  await present(a);
+  expect(await shared()).toBe(true);
+});
 
 it("orders events in the same millisecond on either side of a registration", async () => {
   tick = 0;

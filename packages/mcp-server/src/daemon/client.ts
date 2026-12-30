@@ -35,7 +35,13 @@ import type { StandalonePageFeedbackRead } from "./page-feedback.js";
 // initialised — the shipped plugin bundle crashed at load with "Class2 is not
 // a constructor". lifecycle.ts imports nothing from this file, so there is no
 // cycle to avoid.
-import { ensureDaemon } from "./lifecycle.js";
+import { ensureDaemon, readDaemonInfo } from "./lifecycle.js";
+
+interface DaemonRegistration {
+  baseUrl: string;
+  authToken: string | undefined;
+  token: string | undefined;
+}
 
 export class DaemonClient implements IStore {
   readonly reviewPosts: DurableReviewPostStore = {
@@ -69,7 +75,7 @@ export class DaemonClient implements IStore {
    * binds blocks and claims to the registration that actually made the call.
    * Only this wrapper's process holds it; a fresh register replaces it.
    */
-  private registrationToken: string | undefined;
+  private registration: DaemonRegistration | undefined;
   /** #857 — the derived label replayed as `derivedLabel` on (re-)registration. */
   private derivedLabel: string | undefined;
   /** Once a derived label was ever set, a clear is replayed as `null`. */
@@ -138,35 +144,24 @@ export class DaemonClient implements IStore {
   }
 
   /**
-   * IV1 — re-read .deeppairing/daemon.json and rotate the cached
-   * authToken if the file's token has changed. Returns true when the
-   * token was actually updated (so the caller knows a retry has a
-   * reason to succeed). Best-effort: if daemon.json is missing,
-   * unreadable, or token-less, returns false and the original 401
-   * propagates to the caller.
-   *
-   * Threat model: this read happens AFTER a 401 from a previously-
-   * working endpoint — the daemon has clearly respawned. The path
-   * the wrapper reads is the same path the daemon writes under the
-   * same uid (III3's 0600 mode), so there's no new auth-bypass
-   * surface introduced.
+   * Use the bearer from the project discovery file or its private sidecar.
+   * Compare against the rejected request's bearer so another request's
+   * refresh does not prevent this request from replaying with the new one.
    */
-  private async refreshAuthTokenFromDaemonInfo(): Promise<boolean> {
+  private refreshAuthTokenFromDaemonInfo(sentBearer: string | undefined): boolean {
     if (!this.projectRoot) return false;
-    try {
-      const fs = await import("node:fs");
-      const path = await import("node:path");
-      const infoPath = path.join(this.projectRoot, ".deeppairing", "daemon.json");
-      if (!fs.existsSync(infoPath)) return false;
-      const raw = fs.readFileSync(infoPath, "utf-8");
-      const info = JSON.parse(raw) as { authToken?: string };
-      if (typeof info.authToken !== "string" || !info.authToken) return false;
-      if (info.authToken === this.authToken) return false;
-      this.authToken = info.authToken;
-      return true;
-    } catch {
-      return false;
-    }
+    const info = readDaemonInfo(this.projectRoot);
+    if (!info ||
+        (info.port !== undefined && info.port !== this.livePort) ||
+        (info.projectRoot !== undefined && info.projectRoot !== this.projectRoot)) return false;
+    const bearer = info.authToken;
+    if (typeof bearer !== "string" || !bearer || bearer === sentBearer) return false;
+    this.authToken = bearer;
+    return true;
+  }
+
+  private isCurrentDaemon(binding: Pick<DaemonRegistration, "baseUrl" | "authToken"> | undefined): boolean {
+    return binding !== undefined && binding.baseUrl === this.baseUrl && binding.authToken === this.authToken;
   }
 
   /**
@@ -179,7 +174,7 @@ export class DaemonClient implements IStore {
    * register binding lacks expectedProjectRoot (AA6.4 — never silently
    * rebind to a possibly-wrong project), or when re-adoption fails.
    */
-  private async recoverDaemonConnection(sentWith: string | undefined): Promise<boolean> {
+  private async recoverDaemonConnection(sentWith: DaemonRegistration | undefined, unregistering: boolean): Promise<boolean> {
     if (!this.projectRoot) return false;
     if (this.lastRegisterMeta && !this.lastRegisterMeta.expectedProjectRoot) return false;
     try {
@@ -197,8 +192,13 @@ export class DaemonClient implements IStore {
       }
       this.livePort = info.port;
       this.baseUrl = `http://localhost:${info.port}/api/internal/sessions/${this.sessionId}`;
-      // Re-adopt the daemon without turning a standalone review into a wrapper.
-      if (!isStandaloneSessionId(this.sessionId)) await this.reregister(sentWith);
+      // Reuse the registration on a transient disconnect from the same
+      // authenticated daemon. A new fallback registration on that daemon
+      // would make one wrapper look like two while its old requests finish.
+      const stillRegistered = info.authToken && this.registration?.token && this.isCurrentDaemon(this.registration);
+      if (!isStandaloneSessionId(this.sessionId) && !stillRegistered && !(unregistering && sentWith?.token)) {
+        await this.reregister(sentWith);
+      }
       return true;
     } catch {
       return false;
@@ -236,6 +236,18 @@ export class DaemonClient implements IStore {
     init: RequestInit,
     isRetry = false,
   ): Promise<T> {
+    if (this.registration?.token && !this.isCurrentDaemon(this.registration)) {
+      // A tokenless unregister is a legacy request to remove every wrapper
+      // from the session. A wrapper leaving an old daemon must do neither.
+      if (path === "/unregister") return undefined as T;
+      if (this.reregistering) await this.reregistering;
+      if (!this.isCurrentDaemon(this.registration) && !isRetry && this.lastRegisterMeta?.expectedProjectRoot) {
+        await this.reregister(this.registration);
+      }
+      if (!this.isCurrentDaemon(this.registration)) {
+        throw new Error("[deepPairing] daemon changed before the session registration could be restored.");
+      }
+    }
     // CC6 — stamp X-Project-Hash on every wire call when the wrapper
     // knows its projectRoot. II1 — also stamp Authorization with the
     // daemon's bearer token when available, so /api/internal/* accepts
@@ -243,9 +255,10 @@ export class DaemonClient implements IStore {
     // (e.g. Content-Type from this.post) survives.
     const extraHeaders: Record<string, string> = {};
     if (this.projectHash) extraHeaders["X-Project-Hash"] = this.projectHash;
-    if (this.authToken) extraHeaders["Authorization"] = `Bearer ${this.authToken}`;
-    const sentWith = this.registrationToken;
-    if (sentWith) extraHeaders["X-DeepPairing-Registration"] = sentWith;
+    const sentBearer = this.authToken;
+    if (sentBearer) extraHeaders["Authorization"] = `Bearer ${sentBearer}`;
+    const sentWith = this.registration;
+    if (sentWith?.token) extraHeaders["X-DeepPairing-Registration"] = sentWith.token;
     const initWithHash = {
       ...init,
       headers: { ...(init.headers ?? {}), ...extraHeaders },
@@ -263,7 +276,7 @@ export class DaemonClient implements IStore {
       // before surfacing anything, so a tool call doesn't fail with a raw
       // "socket connection closed unexpectedly".
       if (!isRetry) {
-        const recovered = await this.recoverDaemonConnection(sentWith);
+        const recovered = await this.recoverDaemonConnection(sentWith, path === "/unregister");
         if (recovered) return this.request<T>(path, init, true);
       }
       throw new Error(
@@ -283,26 +296,16 @@ export class DaemonClient implements IStore {
     let body: any = {};
     try { body = await res.clone().json(); } catch {}
 
-    // IV1 — 401 recovery on stale token after daemon respawn. The
-    // daemon re-mints its bearer on every fresh spawn (daemon.ts);
-    // the wrapper's cached token is now wrong. Re-read daemon.json,
-    // rotate the cached token, retry once. Distinct from the 404
-    // path (which means "the SESSION is unknown"); a 401 means "the
-    // TOKEN is wrong" — both can happen in the same wall-clock
-    // second after a respawn (daemon writes daemon.json before its
-    // session map is populated). Guarded by isRetry so we never
-    // double-rotate; the SECOND 401 propagates so the caller sees
-    // an actionable error rather than an infinite loop.
-    if (
-      res.status === 401 &&
-      body?.code === "daemon_auth_required" &&
-      !isRetry
-    ) {
-      const rotated = await this.refreshAuthTokenFromDaemonInfo();
-      if (rotated) {
-        return this.request<T>(path, init, true);
+    // Refresh the bearer and bind a known wrapper to the new daemon before
+    // retrying. Another wrapper may have already installed this session, so
+    // a retry with the old registration would succeed without a 404 to fix it.
+    if (res.status === 401 && body?.code === "daemon_auth_required" && !isRetry &&
+        this.refreshAuthTokenFromDaemonInfo(sentBearer)) {
+      if (path !== "/unregister" && sentWith?.token &&
+          this.lastRegisterMeta?.expectedProjectRoot && !isStandaloneSessionId(this.sessionId)) {
+        await this.reregister(sentWith);
       }
-      // No new token available — fall through to the throw below.
+      return this.request<T>(path, init, true);
     }
 
     if (
@@ -385,13 +388,16 @@ export class DaemonClient implements IStore {
   private reregistering: Promise<void> | undefined;
 
   /**
-   * Re-register once however many requests failed together. Each one
-   * registering separately would leave this single wrapper holding several
-   * registrations. A request sent with an older token than the current one
-   * was already recovered by a sibling, so it only needs its retry.
+   * Coalesce recovery and reuse a sibling's completed registration only if
+   * it belongs to the daemon we currently use. An older daemon can return
+   * no registration token, so compare the successful registration itself.
    */
-  private async reregister(sentWith: string | undefined): Promise<void> {
-    if (this.registrationToken !== sentWith) return;
+  private async reregister(sentWith: DaemonRegistration | undefined): Promise<void> {
+    if (this.registration !== sentWith && this.isCurrentDaemon(this.registration)) return;
+    if (this.reregistering) {
+      await this.reregistering;
+      if (this.registration !== sentWith && this.isCurrentDaemon(this.registration)) return;
+    }
     this.reregistering ??= this.register(this.lastRegisterMeta).finally(() => { this.reregistering = undefined; });
     await this.reregistering;
   }
@@ -418,9 +424,11 @@ export class DaemonClient implements IStore {
     // ever gets a chance to register.
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (this.projectHash) headers["X-Project-Hash"] = this.projectHash;
-    if (this.authToken) headers["Authorization"] = `Bearer ${this.authToken}`;
+    let baseUrl = this.baseUrl;
+    let bearer = this.authToken;
+    if (bearer) headers["Authorization"] = `Bearer ${bearer}`;
     const body = JSON.stringify({ ...(meta ?? {}), ...(this.derivedLabelSet ? { derivedLabel: this.derivedLabel ?? null } : {}) });
-    let res = await fetch(`${this.baseUrl}/register`, {
+    let res = await fetch(`${baseUrl}/register`, {
       method: "POST",
       headers,
       body,
@@ -432,10 +440,11 @@ export class DaemonClient implements IStore {
     // after the rotate-trigger. Re-read daemon.json and retry once
     // if we get 401 here; otherwise the recovery loop is incomplete.
     if (res.status === 401) {
-      const rotated = await this.refreshAuthTokenFromDaemonInfo();
-      if (rotated) {
-        if (this.authToken) headers["Authorization"] = `Bearer ${this.authToken}`;
-        res = await fetch(`${this.baseUrl}/register`, {
+      if (this.refreshAuthTokenFromDaemonInfo(bearer)) {
+        baseUrl = this.baseUrl;
+        bearer = this.authToken;
+        if (bearer) headers["Authorization"] = `Bearer ${bearer}`;
+        res = await fetch(`${baseUrl}/register`, {
           method: "POST",
           headers,
           body,
@@ -450,7 +459,7 @@ export class DaemonClient implements IStore {
       // Now the cache is only set on success (below), and a mismatch
       // explicitly clears any prior cached value so the wrapper can't
       // unintentionally resurrect a stale binding.
-      this.lastRegisterMeta = undefined;
+      if (this.isCurrentDaemon({ baseUrl, authToken: bearer })) this.lastRegisterMeta = undefined;
       const body = await res.json().catch(() => ({}));
       // DD4 — two 403 codes can fire here for the same root cause:
       //   - "project_mismatch" — /register's own check (expectedProjectRoot
@@ -475,7 +484,12 @@ export class DaemonClient implements IStore {
     }
     // #470 — adopt the issued registration (an older daemon issues none).
     const registered = await res.json().catch(() => ({})) as { registrationToken?: unknown };
-    this.registrationToken = typeof registered.registrationToken === "string" ? registered.registrationToken : undefined;
+    if (!this.isCurrentDaemon({ baseUrl, authToken: bearer })) return;
+    this.registration = {
+      baseUrl,
+      authToken: bearer,
+      token: typeof registered.registrationToken === "string" ? registered.registrationToken : undefined,
+    };
     // AA2 — cache meta ONLY after a successful register. The recover path
     // in request() replays this on 404 session_not_registered.
     this.lastRegisterMeta = meta;

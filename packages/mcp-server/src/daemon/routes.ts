@@ -580,8 +580,7 @@ export function createDaemonRoutes(
     }
   }
   /** Only real use counts: a presentation, or feedback actually handed over. */
-  function noteConnectionUse(c: Context, sid: string, delivered?: unknown): void {
-    if (delivered !== undefined && !(Array.isArray(delivered) && delivered.length > 0)) return;
+  function noteConnectionUse(c: Context, sid: string): void {
     stanceExceptions?.noteWork(sid, c.req.header(REGISTRATION_HEADER));
   }
   app.use("/api/internal/sessions/*", async (c, next) => {
@@ -1264,8 +1263,7 @@ export function createDaemonRoutes(
     }
     const { ids } = body as { ids?: unknown };
     return withSessionWrite(c, r.store, () => {
-      r.store.acknowledgeStatusChanges(Array.isArray(ids) ? ids : []);
-      noteConnectionUse(c, r.store.getSessionId(), ids ?? []);
+      r.store.acknowledgeStatusChanges(Array.isArray(ids) ? ids : [], () => noteConnectionUse(c, r.store.getSessionId()));
       return c.json({ status: "acknowledged" });
     });
   });
@@ -1611,8 +1609,7 @@ export function createDaemonRoutes(
       return c.json({ error: "Invalid delivered comment resolution state", code: ERROR_CODES.validation_error }, 400);
     }
     return withSessionWrite(c, r.store, () => {
-      r.store.acknowledgeComments(Array.isArray(ids) ? ids : [], snapshots.data);
-      noteConnectionUse(c, r.store.getSessionId(), ids ?? []);
+      r.store.acknowledgeComments(Array.isArray(ids) ? ids : [], snapshots.data, () => noteConnectionUse(c, r.store.getSessionId()));
       return c.json({ status: "acknowledged" });
     });
   });
@@ -1938,8 +1935,7 @@ export function createDaemonRoutes(
     }
     const { ids } = body as { ids?: unknown };
     return withSessionWrite(c, r.store, () => {
-      r.store.acknowledgeDecisions(Array.isArray(ids) ? ids : []);
-      noteConnectionUse(c, r.store.getSessionId(), ids ?? []);
+      r.store.acknowledgeDecisions(Array.isArray(ids) ? ids : [], () => noteConnectionUse(c, r.store.getSessionId()));
       // Only a real decision record can produce a receipt in the companion.
       const known = (Array.isArray(ids) ? ids : []).filter((id: string) => r.store.getDecision(id));
       if (known.length > 0) {
