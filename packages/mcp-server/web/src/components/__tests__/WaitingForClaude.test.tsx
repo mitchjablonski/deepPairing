@@ -2,12 +2,16 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { WaitingForClaude } from "../WaitingForClaude";
+import { useConnectionStore } from "../../stores/connection";
+
+const STANDALONE_SID = "review_abcdef12_11111111-2222-4333-8444-555555555555";
 
 beforeEach(() => {
   try { localStorage.clear(); } catch {}
 });
 
 afterEach(() => {
+  useConnectionStore.setState({ sessionId: null, reviewEnded: null, activeSessions: [] } as never);
   vi.restoreAllMocks();
 });
 
@@ -39,6 +43,24 @@ describe("WaitingForClaude", () => {
     // panel now points at the linked CLI (`deeppairing doctor`) with
     // the by-path fallback inline.
     expect(screen.getByText(/deeppairing doctor/i)).toBeInTheDocument();
+    expect(screen.getByText(/wrong project\?/i).textContent).toContain("(or node packages/mcp-server/dist/cli/init.js doctor)");
+    expect(screen.getByText(/wrong project\?/i).textContent).not.toContain("(ornode");
+  });
+
+  it("uses agent-neutral copy for standalone review sessions", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    useConnectionStore.setState({ sessionId: STANDALONE_SID, activeSessions: [] } as never);
+
+    const { rerender } = render(<WaitingForClaude />);
+    const status = screen.getByRole("status", { name: "Waiting for your agent" });
+    expect(status).toBeInTheDocument();
+    expect(status.textContent).toMatch(/deepPairing CLI/);
+    expect(status.textContent).not.toMatch(/Claude Code/);
+
+    rerender(<WaitingForClaude variant="drafting" />);
+    const draftingStatus = screen.getByRole("status", { name: "Agent is connected" });
+    expect(draftingStatus).toBeInTheDocument();
+    expect(draftingStatus.textContent).not.toMatch(/Claude|message it below/);
   });
 
   it("doesn't surface the PID block when daemon-info fails", async () => {

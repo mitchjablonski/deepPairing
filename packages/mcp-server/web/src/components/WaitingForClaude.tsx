@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiBase } from "../lib/api";
+import { useIsStandaloneSession } from "../lib/standaloneSession";
 import { WalkthroughCards } from "./WalkthroughCards";
 
 /**
@@ -34,7 +35,18 @@ const LEARN_MORE_KEY = "dp:waiting-learn-more-open";
 
 export function WaitingForClaude({ variant = "no-session" }: { variant?: "no-session" | "drafting" } = {}) {
   const drafting = variant === "drafting";
+  const standalone = useIsStandaloneSession();
   const [info, setInfo] = useState<DaemonInfo | null>(null);
+  const heading = standalone
+    ? (drafting ? "Agent is connected" : "Waiting for your agent")
+    : (drafting ? "Claude is connected" : "Waiting for Claude");
+  const body = standalone
+    ? (drafting
+      ? "This standalone review session is open and your agent is working. Its first artifact will appear here."
+      : "This standalone review session is open. When your agent presents an option card or page through the deepPairing CLI, the first artifact will appear here.")
+    : (drafting
+      ? "This session is registered and Claude is working. Its first artifact will land here — you can message it below in the meantime."
+      : "Open Claude Code in this project and say something. When Claude calls a deepPairing tool, the first artifact will appear here.");
   const [suggestion] = useState(() => SUGGESTIONS[Math.floor(Math.random() * SUGGESTIONS.length)]);
   // Q2: optional learn-more expansion with the three pairing primitives,
   // for users who didn't see the post-init demo. Remembered across reloads
@@ -67,7 +79,7 @@ export function WaitingForClaude({ variant = "no-session" }: { variant?: "no-ses
   return (
     <div
       role="status"
-      aria-label={drafting ? "Claude is connected" : "Waiting for Claude"}
+      aria-label={heading}
       className="rounded-lg border border-border-default bg-surface-secondary p-5 space-y-3"
     >
       <div className="flex items-center gap-2">
@@ -76,14 +88,12 @@ export function WaitingForClaude({ variant = "no-session" }: { variant?: "no-ses
           <span className="relative inline-flex rounded-full h-2 w-2 bg-accent-blue-strong" />
         </span>
         <h2 className="text-sm font-semibold text-text-primary">
-          {drafting ? "Claude is connected" : "Waiting for Claude"}
+          {heading}
         </h2>
       </div>
 
       <p className="text-xs text-text-secondary leading-relaxed">
-        {drafting
-          ? "This session is registered and Claude is working. Its first artifact will land here — you can message it below in the meantime."
-          : "Open Claude Code in this project and say something. When Claude calls a deepPairing tool, the first artifact will appear here."}
+        {body}
       </p>
 
       {/* C2 review — the "say this to Claude Code" starter is for the
@@ -104,8 +114,8 @@ export function WaitingForClaude({ variant = "no-session" }: { variant?: "no-ses
             <span className="text-text-secondary font-mono">{info.projectRoot}</span>
           </div>
           <div className="text-text-muted">
-            Wrong project? Run <code className="bg-surface-elevated px-1 rounded text-[10px]">deeppairing doctor</code> (or
-            <code className="bg-surface-elevated px-1 rounded text-[10px] ml-1">node packages/mcp-server/dist/cli/init.js doctor</code>)
+            Wrong project? Run <code className="bg-surface-elevated px-1 rounded text-[10px]">deeppairing doctor</code> (or{" "}
+            <code className="bg-surface-elevated px-1 rounded text-[10px]">node packages/mcp-server/dist/cli/init.js doctor</code>)
             from the right directory.
           </div>
         </div>
