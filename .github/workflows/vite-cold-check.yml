@@ -11,6 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: 16ec641f3020d29cdc7a4c6206090cc3fe32b0a9
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 29e22481559eead11962cad0bb64ae793def0681
+          path: .candidate
           persist-credentials: false
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
@@ -20,7 +26,16 @@ jobs:
         run: |
           node -v
           test "$(pnpm --version)" = 10.33.0
+          git rev-parse HEAD
+          git -C .candidate rev-parse HEAD
+          cp pnpm-lock.yaml "$RUNNER_TEMP/base-lock"
+          pnpm audit --prod --json > "$RUNNER_TEMP/prod-before" || test "$?" = 1
+          pnpm audit --json > "$RUNNER_TEMP/all-before" || test "$?" = 1
+          node -e 'if (require("./.candidate/packages/mcp-server/package.json").devDependencies.vite !== "8.4.6") process.exit(1)'
           sed -i 's/"vite": "8.0.3"/"vite": "8.4.6"/' packages/mcp-server/package.json
+          for f in packages/mcp-server/web/vite.config.ts packages/vscode-extension/test/web-dist-assets.test.ts; do
+            cp ".candidate/$f" "$f"
+          done
           pnpm install --ignore-scripts --lockfile-only --no-frozen-lockfile
           if grep -Eq '^  vite@8\.(0|1)\.' pnpm-lock.yaml; then
             cp pnpm-workspace.yaml "$RUNNER_TEMP/original.yaml"
@@ -31,12 +46,42 @@ jobs:
           fi
           grep -E '^  (vite|rolldown)@' pnpm-lock.yaml
           git diff --stat
+          pnpm audit --prod --json > "$RUNNER_TEMP/prod-after" || test "$?" = 1
+          pnpm audit --json > "$RUNNER_TEMP/all-after" || test "$?" = 1
+          python3 - <<'PY'
+          from pathlib import Path
+          import re,os,json
+          tmp=Path(os.environ['RUNNER_TEMP'])
+          lock=Path('pnpm-lock.yaml').read_text()
+          for name in ['cross-spawn','fast-uri','dompurify','proxy-addr','mermaid','@hono/node-server','hono','@modelcontextprotocol/sdk','ws','zod']:
+            def versions(s):
+              return sorted(set(re.findall(r"^  '?"+re.escape(name)+r"@([\d.]+)'?:$",s,re.M)))
+            before,after=versions((tmp/'base-lock').read_text()),versions(lock)
+            print('protected',name,before,after)
+            assert before and before==after
+          for name,target in [('vite','8.4.6'),('rolldown','1.6.0')]:
+            actual=set(re.findall(r'(?<![\w/-])'+name+r'(?:@|: )([0-9.]+)',lock))
+            print('resolved',name,actual)
+            assert actual=={target}
+          for scope in ('prod','all'):
+            def audit(stage):
+              data=json.loads((tmp/(scope+'-'+stage)).read_text())
+              counts=data['metadata']['vulnerabilities']
+              rows={(a['module_name'],a.get('github_advisory_id') or str(a['id']),tuple(sorted(p for f in a.get('findings',[]) for p in f['paths']))) for a in data['advisories'].values()}
+              print('audit',scope,stage,counts,len(rows))
+              if scope=='prod':print('production findings',rows)
+              return rows
+            old,new=audit('before'),audit('after')
+            print('changed or added advisories',[(m,i) for m,i,p in new-old])
+            if scope=='prod': assert old==new
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: vite-lock
           path: pnpm-lock.yaml
           retention-days: 1
       - run: pnpm install --frozen-lockfile
+      - run: pnpm -r why vite
       - run: pnpm build
       - name: Compare actual entries and preloads
         run: |
@@ -62,4 +107,5 @@ jobs:
           name: vite-server
           path: claude-plugin/server/
           retention-days: 1
-      - run: pnpm --filter @deeppairing/vscode-extension exec vitest run test/web-dist-assets.test.ts
+      - run: pnpm --filter deeppairing-vscode --fail-if-no-match exec vitest run test/web-dist-assets.test.ts
+      - run: git diff --exit-code --stat -- claude-plugin/server ':(exclude)claude-plugin/server/web/**'
