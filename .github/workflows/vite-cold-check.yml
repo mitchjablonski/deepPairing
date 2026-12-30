@@ -7,7 +7,7 @@ permissions:
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v6
         with:
@@ -31,7 +31,8 @@ jobs:
           compare tools
           pnpm -r --include-workspace-root update --ignore-scripts --lockfile-only turbo tsx
           compare runners
-          pnpm -r --include-workspace-root update --ignore-scripts --lockfile-only --depth Infinity browserslist baseline-browser-mapping semver parse5 source-map-js
+          pnpm -r --include-workspace-root update --ignore-scripts --lockfile-only --depth Infinity browserslist baseline-browser-mapping semver source-map-js
+          pnpm --workspace-root update --ignore-scripts --lockfile-only --depth Infinity zod@4.6.7
           compare transitive
           python3 - <<'PY'
           from pathlib import Path
@@ -44,3 +45,34 @@ jobs:
               for v in a.values():
                 print(v['module_name'],v['github_advisory_id'],v.get('patched_versions'),v['findings'][0]['paths'][0][:180])
           PY
+          git diff --check
+          git diff --binary -- '*package.json' pnpm-lock.yaml > "$RUNNER_TEMP/dev-only.patch"
+          node <<'JS'
+          const {execFileSync}=require("node:child_process");
+          for (const p of ["package.json","packages/mcp-server/package.json","packages/shared/package.json","packages/vscode-extension/package.json"]) {
+            const before=JSON.parse(execFileSync("git",["show","HEAD:"+p]));
+            const after=require("./"+p);
+            for(const k of ["tsx","turbo"]) if(k in before.devDependencies) before.devDependencies[k]=after.devDependencies[k];
+            require("node:assert").deepStrictEqual(before,after);
+          }
+          JS
+          git diff -- pnpm-lock.yaml | grep -E '^[+-]  (vite|rolldown|zod|mermaid|hono|ws|esbuild)@' || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dev-only-delta
+          path: ${{ runner.temp }}/dev-only.patch
+          retention-days: 1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: Collect generated file hashes
+        run: |
+          cd claude-plugin/server
+          find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/server-sha256.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: generated-hashes
+          path: ${{ runner.temp }}/server-sha256.txt
+          retention-days: 1
+      - run: pnpm test
