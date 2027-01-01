@@ -180,13 +180,13 @@ it("shares operator help text across the standalone CLI and plugin entry", () =>
 
 it.each(["--help", "-h", "help"])("prints review-posts usage for `deeppairing review-posts %s` without touching disk", (flag) => {
   const cliEntry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "init.ts");
-  const tsxBin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", ".bin", "tsx");
+  const tsx = import.meta.resolve("tsx");
   const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "dp-rp-help-"));
   try {
     const env: NodeJS.ProcessEnv = { ...process.env, DEEPPAIRING_NO_OPEN: "1", BROWSER: "none" };
     delete env.CLAUDE_PROJECT_DIR;
     delete env.DEEPPAIRING_PROJECT_ROOT;
-    const res = spawnSync(tsxBin, [cliEntry, "review-posts", flag], {
+    const res = spawnSync(process.execPath, ["--import", tsx, cliEntry, "review-posts", flag], {
       cwd: emptyDir, env, encoding: "utf8", timeout: 30_000,
     });
     expect(res.status).toBe(0);
