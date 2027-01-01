@@ -31,6 +31,7 @@
  * risk on a human's assertion. They stay a thing a person runs, with the agent
  * out of the loop.
  */
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveProjectRoot } from "../project-root.js";
@@ -157,9 +158,18 @@ export async function main(argv: string[], entryPath: string): Promise<number> {
   }
 }
 
-// `process.argv[1]` is the launched script; compare resolved paths so a symlink
-// or a `./` prefix doesn't turn the entry into a silent no-op import.
+// Node resolves symlinks in `import.meta.url` but not in `process.argv[1]`.
+// Compare real paths, or a symlinked plugin directory (including macOS's /var
+// and /tmp) makes this entry exit 0 without doing anything.
 const entry = fileURLToPath(import.meta.url);
-if (process.argv[1] && path.resolve(process.argv[1]) === entry) {
+function launchedDirectly(script: string | undefined): boolean {
+  if (!script) return false;
+  try {
+    return fs.realpathSync(script) === fs.realpathSync(entry);
+  } catch {
+    return path.resolve(script) === entry;
+  }
+}
+if (launchedDirectly(process.argv[1])) {
   void main(process.argv.slice(2), entry).then((code) => { process.exitCode = code; });
 }

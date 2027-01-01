@@ -261,6 +261,13 @@ describe("narrow by construction", () => {
     expect(r.ms).toBeLessThan(5_000);
   });
 
+  it("still finds a match after 90 KB of quoted, multi-line text", () => {
+    const { root, command } = installedProject();
+    const r = run(command, bash(`${'{"key": "a\\\\b"}\n'.repeat(4_000)}deeppairing stance allow blk_1`), { CLAUDE_PROJECT_DIR: root });
+    expect(asks(r)).toBe(true);
+    expect(r.ms).toBeLessThan(5_000);
+  });
+
   it("a payload with no recognisable command stays silent; a matching command asks even if the rest is malformed (the documented contract)", () => {
     const { root, command } = installedProject();
     for (const payload of ["", "{", "not json", '{"tool_input":{}}']) {
