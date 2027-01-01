@@ -14,11 +14,67 @@ import { ReviewPostJournal, reviewPostDigest } from "../store/review-post-journa
 import { readReviewForReconciliation } from "../github/read-review.js";
 import { verifyReconciledReview } from "../github/reconcile-review-post.js";
 
+/**
+ * Shared usage text for both `claude-plugin/server/review-posts.mjs --help`
+ * and `deeppairing review-posts --help`.
+ */
+export function reviewPostsHelpText(
+  formatInvocation: (suffix: string) => string,
+  options: { checksSessionDirectory?: boolean } = {},
+): string {
+  const { checksSessionDirectory = true } = options;
+  const run = (suffix: string) => `  ${formatInvocation(suffix)}`;
+  return [
+    "deepPairing review-post recovery — offline operator commands.",
+    "",
+    "Acts on the project rooted at CLAUDE_PROJECT_DIR, else DEEPPAIRING_PROJECT_ROOT,",
+    "else the current directory. Run it from the project whose review you are recovering.",
+    ...(checksSessionDirectory
+      ? [
+          "It names that project on stderr and refuses a session id it cannot find there,",
+          "rather than answering a typo with an empty list. A session whose artifacts are",
+          "damaged is still reachable — only the directory has to exist.",
+        ]
+      : []),
+    "",
+    "Offline — these never open a network connection:",
+    "  <session-id> [list]                     list durable operations (JSON; no tokens, no review text)",
+    "  <session-id> inspect                    redacted file/claim metadata, readable even when history is not",
+    "  <session-id> cancel-reserved <op-id>    fence a reserved operation that never authorized a send",
+    "  <session-id> release-claim <digest> --all-writers-stopped",
+    "  <session-id> acknowledge-unknown <op-id> <digest> --all-writers-stopped --accept-duplicate-risk",
+    "",
+    "Read-only GitHub — needs `gh` installed and authenticated:",
+    "  <session-id> reconcile <op-id> <remote-review-id>",
+    "                                          verify the review YOU identified on the PR and",
+    "                                          record it locally. GET only; it cannot send a review",
+    "                                          and cannot turn missing evidence into a retry.",
+    "",
+    "Examples:",
+    run("s_1a2b3c"),
+    run("s_1a2b3c inspect"),
+    run("s_1a2b3c cancel-reserved 8c1f…"),
+    run("s_1a2b3c reconcile 8c1f… 2145678"),
+    "",
+    "Digests come from the `operationDigest` field of `list` and the `claim.digest`",
+    "field of `inspect`. Both assertion flags are your statement, not a check this",
+    "can make: stop every writer (Claude Code sessions and the daemon) first.",
+    "An acknowledgement records that you accept duplicate risk — it is not evidence",
+    "the uncertain review was absent, and reconciling later is strictly better",
+    "information: find the review on the PR first if you can.",
+    "",
+    "Nothing here can submit a review. `reconcile` reads the review id you give it,",
+    "checks the correlation marker, destination, verdict, reviewed commit, body and",
+    "every inline comment, and refuses on any mismatch — leaving the operation",
+    "blocked rather than guessing.",
+  ].join("\n");
+}
+
 /** Explicit operator controls; never sends a GitHub request or steals a live lock. */
 export function reviewPostsCommand(projectRoot: string, args: string[]): string {
   const usage = "Usage: review-posts <session-id> [list | inspect | cancel-reserved <operation-id> | release-claim <digest> --all-writers-stopped | acknowledge-unknown <operation-id> <digest> --all-writers-stopped --accept-duplicate-risk]";
   const [sessionId, action = "list", operationId, ...extra] = args;
-  if (!sessionId) throw new Error(usage);
+  if (!sessionId || sessionId.startsWith("-")) throw new Error(usage);
   const journal = new ReviewPostJournal(projectRoot, sessionId);
   if (action === "release-claim") {
     if (!operationId || extra.length !== 1 || extra[0] !== "--all-writers-stopped") throw new Error(usage);

@@ -34,7 +34,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveProjectRoot } from "../project-root.js";
-import { reconcileReviewPostCommand, reviewPostsCommand } from "./review-posts.js";
+import { reconcileReviewPostCommand, reviewPostsCommand, reviewPostsHelpText } from "./review-posts.js";
 import { readSessionDirectories } from "./session-selection.js";
 
 /**
@@ -64,47 +64,7 @@ export function operatorInvocation(entryPath: string, suffix = ""): string {
 }
 
 export function helpText(entryPath: string): string {
-  const run = (suffix: string) => `  ${operatorInvocation(entryPath, suffix)}`;
-  return [
-    "deepPairing review-post recovery — offline operator commands.",
-    "",
-    "Acts on the project rooted at CLAUDE_PROJECT_DIR, else DEEPPAIRING_PROJECT_ROOT,",
-    "else the current directory. Run it from the project whose review you are recovering.",
-    "It names that project on stderr and refuses a session id it cannot find there,",
-    "rather than answering a typo with an empty list. A session whose artifacts are",
-    "damaged is still reachable — only the directory has to exist.",
-    "",
-    "Offline — these never open a network connection:",
-    "  <session-id> [list]                     list durable operations (JSON; no tokens, no review text)",
-    "  <session-id> inspect                    redacted file/claim metadata, readable even when history is not",
-    "  <session-id> cancel-reserved <op-id>    fence a reserved operation that never authorized a send",
-    "  <session-id> release-claim <digest> --all-writers-stopped",
-    "  <session-id> acknowledge-unknown <op-id> <digest> --all-writers-stopped --accept-duplicate-risk",
-    "",
-    "Read-only GitHub — needs `gh` installed and authenticated:",
-    "  <session-id> reconcile <op-id> <remote-review-id>",
-    "                                          verify the review YOU identified on the PR and",
-    "                                          record it locally. GET only; it cannot send a review",
-    "                                          and cannot turn missing evidence into a retry.",
-    "",
-    "Examples:",
-    run("s_1a2b3c"),
-    run("s_1a2b3c inspect"),
-    run("s_1a2b3c cancel-reserved 8c1f…"),
-    run("s_1a2b3c reconcile 8c1f… 2145678"),
-    "",
-    "Digests come from the `operationDigest` field of `list` and the `claim.digest`",
-    "field of `inspect`. Both assertion flags are your statement, not a check this",
-    "can make: stop every writer (Claude Code sessions and the daemon) first.",
-    "An acknowledgement records that you accept duplicate risk — it is not evidence",
-    "the uncertain review was absent, and reconciling later is strictly better",
-    "information: find the review on the PR first if you can.",
-    "",
-    "Nothing here can submit a review. `reconcile` reads the review id you give it,",
-    "checks the correlation marker, destination, verdict, reviewed commit, body and",
-    "every inline comment, and refuses on any mismatch — leaving the operation",
-    "blocked rather than guessing.",
-  ].join("\n");
+  return reviewPostsHelpText((suffix) => operatorInvocation(entryPath, suffix), { checksSessionDirectory: true });
 }
 
 /** Exported for tests; `main()` runs only when this file is the entry point. */

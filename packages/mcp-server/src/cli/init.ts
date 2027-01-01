@@ -1818,14 +1818,24 @@ ${helpInvocations}
     process.exitCode = 1;
   });
 } else if (cmd === "review-posts") {
-  import("./review-posts.js").then(async ({ reviewPostsCommand, reconcileReviewPostCommand }) => {
-    console.log(args[2] === "reconcile"
-      ? await reconcileReviewPostCommand(cwd, args.slice(1))
-      : reviewPostsCommand(cwd, args.slice(1)));
-  }).catch(err => {
-    console.error(`  ${red("✗")} review-posts failed: ${errorMessage(err)}`);
-    process.exitCode = 1;
-  });
+  const reviewPostsArgs = args.slice(1);
+  if (reviewPostsArgs[0] === "help" || wantsHelp(reviewPostsArgs)) {
+    import("./review-posts.js").then(({ reviewPostsHelpText }) => {
+      console.log(reviewPostsHelpText((suffix) => cliInvocation(`review-posts ${suffix}`), { checksSessionDirectory: false }));
+    }).catch(err => {
+      console.error(`  ${red("✗")} review-posts failed: ${errorMessage(err)}`);
+      process.exitCode = 1;
+    });
+  } else {
+    import("./review-posts.js").then(async ({ reviewPostsCommand, reconcileReviewPostCommand }) => {
+      console.log(args[2] === "reconcile"
+        ? await reconcileReviewPostCommand(cwd, reviewPostsArgs)
+        : reviewPostsCommand(cwd, reviewPostsArgs));
+    }).catch(err => {
+      console.error(`  ${red("✗")} review-posts failed: ${errorMessage(err)}`);
+      process.exitCode = 1;
+    });
+  }
 } else if (cmd === "post-pr-review") {
   const ref = args[1];
   if (!ref) {

@@ -2,7 +2,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { reviewPostsCommand } from "../review-posts.js";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { reviewPostsCommand, reviewPostsHelpText } from "../review-posts.js";
+import { helpText as operatorHelpText } from "../review-posts-entry.js";
 import { ReviewPostJournal } from "../../store/review-post-journal.js";
 
 let root: string;
@@ -152,8 +155,47 @@ it("rejects a nonregular journal before opening it", () => {
   } finally { open.mockRestore(); }
 });
 
-it.each([[], ["s", "force"], ["s", "cancel-reserved"], ["s", "list", "extra"], ["../outside"]].map(args => [args]))(
+it.each([[], ["--help"], ["-h"], ["s", "force"], ["s", "cancel-reserved"], ["s", "list", "extra"], ["../outside"]].map(args => [args]))(
   "rejects invalid operator arguments %j", args => {
     expect(() => reviewPostsCommand(root, args)).toThrow();
   },
 );
+
+it("shares operator help text across the standalone CLI and plugin entry", () => {
+  const entryPath = "/fake/plugin/server/review-posts.mjs";
+  const pluginHelp = reviewPostsHelpText((suffix) => `node "${entryPath}" ${suffix}`, { checksSessionDirectory: true });
+  const cliHelp = reviewPostsHelpText((suffix) => `deeppairing review-posts ${suffix}`, { checksSessionDirectory: false });
+
+  for (const verb of ["[list]", "inspect", "cancel-reserved", "release-claim", "acknowledge-unknown", "reconcile"]) {
+    expect(pluginHelp).toContain(verb);
+    expect(cliHelp).toContain(verb);
+  }
+  expect(pluginHelp).toContain(`node "${entryPath}" s_1a2b3c`);
+  expect(pluginHelp).toContain("refuses a session id it cannot find there");
+  expect(pluginHelp).toBe(operatorHelpText(entryPath));
+
+  expect(cliHelp).toContain("deeppairing review-posts s_1a2b3c");
+  expect(cliHelp).not.toContain("refuses a session id it cannot find there");
+});
+
+it.each(["--help", "-h", "help"])("prints review-posts usage for `deeppairing review-posts %s` without touching disk", (flag) => {
+  const cliEntry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "init.ts");
+  const tsxBin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", ".bin", "tsx");
+  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "dp-rp-help-"));
+  try {
+    const env: NodeJS.ProcessEnv = { ...process.env, DEEPPAIRING_NO_OPEN: "1", BROWSER: "none" };
+    delete env.CLAUDE_PROJECT_DIR;
+    delete env.DEEPPAIRING_PROJECT_ROOT;
+    const res = spawnSync(tsxBin, [cliEntry, "review-posts", flag], {
+      cwd: emptyDir, env, encoding: "utf8", timeout: 30_000,
+    });
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("deepPairing review-post recovery");
+    expect(res.stdout).toContain("reconcile");
+    expect(res.stdout).toContain("review-posts s_1a2b3c");
+    expect(res.stdout.trim()).not.toBe("[]");
+    expect(fs.existsSync(path.join(emptyDir, ".deeppairing"))).toBe(false);
+  } finally {
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+  }
+}, 30_000);
