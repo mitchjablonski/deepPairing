@@ -36,8 +36,8 @@ and reconcile the change with Mitch before enrollment. Hold the same
 release across the cohort. A later release does not move that pin.
 
 Below, `<version>` means the approved npm version without the tag's leading
-`v`. For example, [v0.1.91](https://github.com/mitchjablonski/deepPairing/releases/tag/v0.1.91)
-uses `0.1.91` at commit `97fe0bb00bbe6f03a7c84526bc919a8803601190`.
+`v`. For example, [v0.1.92](https://github.com/mitchjablonski/deepPairing/releases/tag/v0.1.92)
+uses `0.1.92` at commit `5b63f3a166fe3e58bf37a2f02880aa695fd1d120`.
 That release illustrates the checks. The pilot version remains undecided
 until the approval and enrollment checks are complete.
 
@@ -363,17 +363,17 @@ Agents may receive only non-identifying aggregates that Mitch has approved. Cons
 agent still sends content to that agent's model provider; local deepPairing
 storage is not a promise that agent input never leaves the machine.
 
-Explain the local deepPairing files participants may see: per project,
-`.deeppairing/sessions/*` contains session records,
-`.deeppairing/daemon.log` contains daemon logs,
-`.deeppairing/metrics.json` records local activity counters, and on the
-plugin path `.deeppairing/server.log` contains MCP server logs; generated
-HTML pages are stored
-under `.deeppairing/exports/`; across projects,
-`~/.deeppairing/philosophy/v1.json` is the local ledger and
-`~/.deeppairing/projects.json` is the project registry. These stay on the
-participant's machine unless they choose to send or export them; the pilot
-does not collect them. Also disclose that `/deeppairing:share` creates a
+Explain the local deepPairing files listed in the
+[Local file inventory](#local-file-inventory) below. In particular,
+`.deeppairing/preflight-blocks.json`, `.deeppairing/preflight-residual.json`,
+`.deeppairing/preferences.json`, `.deeppairing/ledger-mirror-pending.json`,
+`.deeppairing/feature-overrides.json`, `.deeppairing/prompts/`, and
+`.deeppairing/sessions/*` can hold text the participant typed (for example,
+the participant's stance, typed rejection reasons, a copy of a refused proposal
+including code, queued ledger text, renamed feature titles, saved prompts, and
+review comments). These files stay
+on the participant's machine unless they choose to send or export them; the
+pilot does not collect them. Also disclose that `/deeppairing:share` creates a
 self-contained HTML page that includes code diffs by default, and
 `/deeppairing:post-pr` posts a GitHub review using the participant's own GitHub
 identity. During the pilot, participants should not use either on employer
@@ -389,23 +389,62 @@ consent described above. Never use employer/customer code without permission.
 The same rules apply to the CLI's `export` and `post-pr-review` commands on
 the standalone path.
 
-Verify the following local file inventory against the selected release
-before finalizing consent. For linked worktrees, inventory and snapshot
-both the active worktree and the main checkout before setup. At offboarding
-apply the same cleanup rules in each affected location. Keep paths private.
+### Local file inventory
 
-On the plugin path, daemon startup
-creates `.deeppairing/` if absent and appends a `.deeppairing/` line to an
-existing `.gitignore`. It never creates a `.gitignore`. It writes the
-checkpoint hook script `.deeppairing/hooks/checkpoint.mjs`. It adds or
-replaces that hook's row under `PostToolUse` in `.claude/settings.local.json`,
-creating `.claude/` and the file if needed. It takes no backup of that
-settings file. The plugin supplies its other hooks itself, so this daemon
-writes no other hook script. When hooks run, they record their state in
-`.deeppairing/hooks-state.json`. The plugin wrapper also checks and installs
-the checkpoint hook after registering with a daemon, even one already
-running. In a linked worktree this can change the active worktree while
-the daemon uses the main checkout.
+Verify this table against the selected release before finalizing consent. For
+linked worktrees, inventory and snapshot both the active worktree and the main
+checkout before setup, and apply the same cleanup rules in each affected
+location. Keep paths private.
+
+| Path | Install path | When written | Holds participant's words | Cleanup |
+| --- | --- | --- | --- | --- |
+| `.deeppairing/sessions/*` | Both | Session records, artifacts, decisions, comments, and per-session metrics | **Yes** (comments, verdicts, decision text, review notes) | Delete only pilot session directories after writers stop. |
+| `.deeppairing/daemon.json` | Both | While the local daemon runs (port, PID, and inline `authToken` on POSIX-mode / Windows filesystems) | No | Removed on clean daemon stop; delete only if left by a pilot-owned daemon. |
+| `.deeppairing/daemon.log` | Both | Daemon startup and runtime logs | No | Remove only pilot-owned log entries (or delete if pilot-created). |
+| `.deeppairing/server.log` | Plugin | MCP server wrapper logs | No | Remove only pilot-owned log entries (or delete if pilot-created). |
+| `.deeppairing/metrics.json` | Both | Local activity counters (written when counted events occur) | No | Delete only if pilot-created; otherwise preserve. |
+| `.deeppairing/preferences.json` | Both | When a rejection, stance, or approved pattern is recorded | **Yes** (stance concepts, reasons, aliases) | Remove only pilot-added rows; restore changed rows from snapshot; delete only if pilot-created and empty. |
+| `.deeppairing/preflight-blocks.json` | Both | When a stance/preflight block fires | **Yes** (the participant's stance and typed reason, plus a copy of the refused proposal, which can include code) | Remove only pilot-added entries; restore from snapshot or delete if pilot-created and empty. |
+| `.deeppairing/preflight-residual.json` | Both | When the participant manually rejects an artifact the lexical gate admitted with zero token overlap | **Yes** (concept and **the reason the participant typed**) | Remove only pilot-added entries; restore from snapshot or delete if pilot-created and empty. |
+| `.deeppairing/feature-overrides.json` | Both | When the participant renames or regroups a feature in the companion UI | **Yes** (participant-typed feature titles) | Remove only pilot-added overrides; restore from snapshot or delete if pilot-created and empty. |
+| `.deeppairing/ledger-mirror-pending.json` | Both | When a cross-project Philosophy Ledger write fails or contends and is queued for retry | **Yes** (queued stance/rejection text) | Remove only pilot-queued entries; restore from snapshot or delete if pilot-created and empty. |
+| `.deeppairing/prompts/` | Both | When the participant saves a prompt from the companion UI (`*.md`) | **Yes** (saved prompt/decision text) | Delete only pilot-created prompt files; remove directory only if pilot-created and empty. |
+| `.deeppairing/exports/` | Both | When HTML exports are generated (`/deeppairing:share` or CLI `export`) | **Yes** (narrative, metadata, and code diffs unless `includeCode: false`) | Delete only pilot-created HTML files; preserve unrelated exports and the directory if pre-existing. |
+| `.deeppairing/hooks/` | Both (`checkpoint.mjs` on plugin; all four hooks on standalone only if `.claude/` exists) | Daemon/plugin hook installation | No | Delete only pilot-added hook scripts; restore replaced scripts from snapshot. |
+| `.deeppairing/hooks-state.json` | Both (when hooks run) | Hook execution state | No | Restore from snapshot if pre-existing, or delete if pilot-created. |
+| `.deeppairing/checkpoint-reminders/` | Both (when checkpoint hook runs) | Per-session/file checkpoint reminder stamps | No | Delete only pilot session subdirectories; remove directory only if pilot-created and empty. |
+| `.deeppairing/last-code-change.json` | Plugin | Compatibility timestamp written only when a single-file code-change card (`present_code_change`) is presented (not `present_changeset`) | No | Restore from snapshot if pre-existing and updated, or delete if pilot-created. |
+| `.deeppairing/skeleton-scopes/` | Plugin | While a skeleton plan (`present_plan` with `skelId` steps) is progressed via `update_plan_progress` | Plan title and declared repo-relative file paths | Delete only pilot plan scope files; remove directory only if pilot-created and empty. |
+| `.deeppairing/daemon-start.lock`, `.deeppairing/daemon-publish.lock` (and transient `*.lock`) | Both | Temporarily during daemon startup/publish or locked writes | No (PID/host/timestamps only) | Normally removed automatically; clear dead pilot-owned locks with `doctor --fix` (never delete `.review-post.lock` blindly). |
+| `~/.deeppairing/philosophy/v1.json` | Both | Cross-project Philosophy Ledger | **Yes** (promoted stances/reasons) | Surgically remove only pilot-created entries; never delete the pre-existing file. |
+| `~/.deeppairing/projects.json` | Both | Local project registry | Project path/name metadata | Surgically remove only the pilot's project entry; never delete the pre-existing file. |
+| `~/.deeppairing/auto-open/state.json` | Both | First auto-open record per project (unless `DEEPPAIRING_NO_OPEN=1`) | Project path/timestamp metadata | Surgically remove only the pilot's entry (or leave at participant's choice); never delete pre-existing global files. |
+| Non-POSIX token sidecar (`$XDG_RUNTIME_DIR/deeppairing/<hash>.json` or `<tmpdir>/deeppairing/<hash>.json`) | Both (non-POSIX mounts only) | Daemon auth token when filesystem ignores POSIX mode bits | No | Delete only if left by a pilot-owned daemon. |
+
+**Files not created by a pilot session:** `.deeppairing/team.json` is
+read-only if already present (created manually or via `deeppairing team init`,
+outside the tested pilot install paths), and `.deeppairing/seed-skips.json` is
+read-only opaque SHA-256 skip hashes (no writer exists in the product).
+
+**General rule for anything unlisted:** if `.deeppairing/` did not exist before
+the pilot, the participant may delete the entire `.deeppairing/` folder once all
+pilot writers have stopped. If `.deeppairing/` already existed, compare it
+against the pre-pilot snapshot and remove or restore only what the pilot added
+or changed.
+
+Path-specific behavior outside `.deeppairing/`:
+
+On the plugin path, daemon startup creates `.deeppairing/` if absent, writes
+the files marked *Plugin* or *Both* in the
+[Local file inventory](#local-file-inventory), and appends a `.deeppairing/`
+line to an existing `.gitignore`. It never creates a `.gitignore`. It adds or
+replaces the `checkpoint.mjs` row under `PostToolUse` in
+`.claude/settings.local.json`, creating `.claude/` and the file if needed, and
+takes no backup of that settings file. The plugin supplies its other hooks
+itself, so this daemon writes no other hook script. The plugin wrapper also
+checks and installs the checkpoint hook after registering with a daemon, even
+one already running. In a linked worktree this can change the active worktree
+while the daemon uses the main checkout.
 
 The standalone path also writes local files.
 
@@ -430,16 +469,9 @@ The standalone path also writes local files.
 - The first standalone review command starts a local daemon for the project.
   The project is the directory the agent runs commands from; a linked Git
   worktree maps to its main checkout. The daemon creates `.deeppairing/` if
-  absent, and appends a `.deeppairing/` line to an existing `.gitignore`. It
-  never creates a `.gitignore`.
-- Inside `.deeppairing/`, the daemon writes `daemon.json` (port, process ID
-  and, on most file systems, a local access token), `daemon.log`,
-  `metrics.json` and `sessions/*` (the plugin path also writes `server.log`).
-  A recorded rejection or stance writes `preferences.json`. The
-  daemon also records the project in `~/.deeppairing/projects.json`.
-- Where the file system ignores file modes, the token goes to a per-user file
-  instead: `deeppairing/<hash>.json` under `$XDG_RUNTIME_DIR`, or else under
-  the system temp directory.
+  absent, writes the files marked *Both* in the
+  [Local file inventory](#local-file-inventory), and appends a `.deeppairing/`
+  line to an existing `.gitignore`. It never creates a `.gitignore`.
 - If the project already has a `.claude/` directory, the standalone daemon
   also installs Claude Code hooks. It writes `stop.mjs`, `checkpoint.mjs`,
   `preflight.mjs` and `stance-allow-ask.sh` under `.deeppairing/hooks/`, and
@@ -454,21 +486,19 @@ The standalone path also writes local files.
 - `npx` keeps the downloaded packages in npm's own cache. That cache belongs
   to npm, not deepPairing, so the pilot does not clean it.
 
-Before the pilot, inventory which of these paths already exist and record
-whether the plugin is already installed and its relevant preferences. On both
-paths, record whether the project's `.deeppairing/preferences.json` existed
-before. Recorded rejections and stances are written there. On the plugin
-path, also record whether `.deeppairing/`,
-`.deeppairing/hooks/checkpoint.mjs`, the `.gitignore` line, `.claude/` and
-the checkpoint row in `.claude/settings.local.json` existed before. On the
+Before the pilot, record whether `.deeppairing/` and each applicable path in
+the [Local file inventory](#local-file-inventory) already existed, plus
+whether the plugin is already installed and its relevant preferences. On the
+plugin path, also record whether the `.gitignore` line, `.claude/` and the
+checkpoint row in `.claude/settings.local.json` existed before. On the
 standalone path, also record whether the instruction file, the deepPairing
-block, `.deeppairing/` and its hooks, the `.gitignore` line and
-`.claude/settings.local.json` existed before.
+block, the `.gitignore` line and `.claude/settings.local.json` existed before.
 
 Before the pilot touches anything, the participant saves a local snapshot of
-each existing file the pilot may change: `.deeppairing/preferences.json` (on
-both paths), `.claude/settings.local.json`, the instruction file, `.gitignore`
-and any existing deepPairing hook scripts. The
+each existing file the pilot may change (from the
+[Local file inventory](#local-file-inventory), plus
+`.claude/settings.local.json`, the instruction file, `.gitignore` and any
+existing deepPairing hook scripts). The
 snapshot stays on the participant's machine and is never collected. At
 offboarding, use it only to restore a replaced row, block or script
 surgically, keeping any later changes the participant made. Never restore a
@@ -487,37 +517,25 @@ records that could be affected. Uninstall the plugin only if
 it was installed for this pilot. If it was installed before the pilot, do not
 require uninstalling that pre-existing workflow: restore its pre-pilot
 state/preferences or leave it installed at the participant's choice. Once
-each affected store is quiescent, remove only pilot-created records: delete
-pilot session files, remove only the pilot's daemon-log entries (and
-plugin `server.log` entries, plus pilot-only `metrics.json` if the pilot
-created it), and surgically
-remove pilot-created ledger/registry entries. Remove exactly the entries the
-pilot owns, and nothing else.
+each affected store is quiescent, follow the cleanup column in the
+[Local file inventory](#local-file-inventory) to remove exactly the records the
+pilot owns, and nothing else:
 
-- Both paths: in `.deeppairing/preferences.json`, remove only the rows the
-  pilot added, such as stances under `rejectedApproaches` and entries under
-  `approvedPatterns`. Restore any pre-pilot row the pilot changed from the
-  snapshot. Keep every later edit the participant made. Delete the file only
-  if the pilot created it and nothing else remains in it.
-- Plugin path: the checkpoint row in `.claude/settings.local.json`, the
-  `checkpoint.mjs` script, and the `.gitignore` line, each only if the pilot
-  added it.
-- Standalone path: the deepPairing block; pilot-added hook rows in
-  `.claude/settings.local.json` and pilot-written hook scripts; the
-  `.gitignore` line; pilot-created `.deeppairing-backup-*` copies once
-  checked; and any token file left by a pilot-owned daemon. Delete the
-  instruction file only if the pilot created it and it holds nothing but the
-  block.
+- Plugin path: also remove the checkpoint row in `.claude/settings.local.json`
+  and the `.gitignore` line, each only if the pilot added it.
+- Standalone path: also remove the deepPairing block; pilot-added hook rows in
+  `.claude/settings.local.json`; the `.gitignore` line; and pilot-created
+  `.deeppairing-backup-*` copies once checked. Delete the instruction file only
+  if the pilot created it and it holds nothing but the block.
 - If the pilot replaced an existing row or script, restore the original from
   the snapshot as described above.
-- Remove a directory, such as `.claude/`, `.deeppairing/`, `.cursor/rules/`
-  or `.github/`, only if the pilot created it and it is empty once the
-  pilot's entries are gone.
+- Remove a directory, such as `.claude/`, `.cursor/rules/` or `.github/`, only
+  if the pilot created it and it is empty once the pilot's entries are gone.
+  For `.deeppairing/`, follow the unlisted-file rule in the
+  [Local file inventory](#local-file-inventory).
 
-Include only pilot-created HTML files under `.deeppairing/exports/` in that inventory and cleanup, after the same
-writer/quiescence checks; preserve pre-existing or unrelated exports and never
-delete the entire exports directory. Never instruct participants to delete a
-whole pre-existing global file or directory. The custodian records completion
+Never instruct participants to delete a whole pre-existing global file or
+directory. The custodian records completion
 and any records that could not be isolated. Local snapshots and backups stay
 on the participant's machine, and the pilot never collects them.
 
