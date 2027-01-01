@@ -350,7 +350,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v6
 
@@ -380,3 +380,13 @@ jobs:
 
       - name: Installed hook launcher smoke
         run: pnpm --filter @deeppairing/mcp-server exec vitest run src/cli/__tests__/hook-launch-smoke.test.ts
+
+      # macOS ships a different awk and resolves /var and /tmp through symlinks.
+      - name: Shipped hooks and plugin entries on macOS
+        if: matrix.os == 'macos-latest'
+        run: >-
+          pnpm --filter @deeppairing/mcp-server exec vitest run
+          src/hooks/__tests__
+          src/__tests__/plugin-operator-entry.test.ts
+          src/__tests__/plugin-doctor-entry.test.ts
+          src/__tests__/stance-aliases-at-reject-866.test.ts
