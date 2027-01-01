@@ -359,6 +359,8 @@ export function createActiveSessionRoutes(
   /** #711 gate 5 — the durable End state of a standalone review owned by this
    *  project (undefined for every other session). Throws on a damaged marker. */
   reviewState?: (sessionId: string) => StandaloneReviewState | undefined,
+  /** Whether more than one connection recently used this session. */
+  hasSharedConnections?: (sessionId: string) => boolean,
 ): Hono {
   const app = new Hono();
   app.onError((error, c) => {
@@ -417,6 +419,7 @@ export function createActiveSessionRoutes(
         // #460 — the sibling change signal (status changes + comments too).
         ...(sessionRevisions ? { revision: sessionRevisions.counts.get(id) ?? 0, revisionEpoch: sessionRevisions.epoch } : {}),
         ...(review ? { reviewState: review.state } : {}),
+        ...(hasSharedConnections?.(id) ? { sharedConnections: true } : {}),
       }];
     });
     return c.json({
@@ -575,6 +578,10 @@ export function createDaemonRoutes(
     if (standaloneCloseout && daemonProjectRoot && isStandaloneSessionForProject(sid, daemonProjectRoot)) {
       return standaloneCloseout.state(sid);
     }
+  }
+  /** Only real use counts: a presentation, or feedback actually handed over. */
+  function noteConnectionUse(c: Context, sid: string): void {
+    stanceExceptions?.noteWork(sid, c.req.header(REGISTRATION_HEADER));
   }
   app.use("/api/internal/sessions/*", async (c, next) => {
     await next();
@@ -1224,6 +1231,7 @@ export function createDaemonRoutes(
         }
         throw err;
       }
+      noteConnectionUse(c, r.store.getSessionId());
       broadcast(r.store.getSessionId(), { type: "artifact_created", artifact });
       return c.json({ artifact });
     });
@@ -1255,7 +1263,7 @@ export function createDaemonRoutes(
     }
     const { ids } = body as { ids?: unknown };
     return withSessionWrite(c, r.store, () => {
-      r.store.acknowledgeStatusChanges(Array.isArray(ids) ? ids : []);
+      r.store.acknowledgeStatusChanges(Array.isArray(ids) ? ids : [], () => noteConnectionUse(c, r.store.getSessionId()));
       return c.json({ status: "acknowledged" });
     });
   });
@@ -1601,7 +1609,7 @@ export function createDaemonRoutes(
       return c.json({ error: "Invalid delivered comment resolution state", code: ERROR_CODES.validation_error }, 400);
     }
     return withSessionWrite(c, r.store, () => {
-      r.store.acknowledgeComments(Array.isArray(ids) ? ids : [], snapshots.data);
+      r.store.acknowledgeComments(Array.isArray(ids) ? ids : [], snapshots.data, () => noteConnectionUse(c, r.store.getSessionId()));
       return c.json({ status: "acknowledged" });
     });
   });
@@ -1927,7 +1935,7 @@ export function createDaemonRoutes(
     }
     const { ids } = body as { ids?: unknown };
     return withSessionWrite(c, r.store, () => {
-      r.store.acknowledgeDecisions(Array.isArray(ids) ? ids : []);
+      r.store.acknowledgeDecisions(Array.isArray(ids) ? ids : [], () => noteConnectionUse(c, r.store.getSessionId()));
       // Only a real decision record can produce a receipt in the companion.
       const known = (Array.isArray(ids) ? ids : []).filter((id: string) => r.store.getDecision(id));
       if (known.length > 0) {

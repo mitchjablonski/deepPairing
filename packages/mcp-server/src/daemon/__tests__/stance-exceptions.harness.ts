@@ -230,5 +230,7 @@ export function holdStance(store: FileStore, description = "global mutable state
 }
 
 export function registrationTokenOf(w: Wrapper): string {
-  return (w.client as unknown as { registrationToken: string }).registrationToken;
+  const { registration } = w.client as unknown as { registration?: { token?: string } };
+  if (!registration?.token) throw new Error("Expected a registered wrapper for this claim");
+  return registration.token;
 }
