@@ -53,7 +53,7 @@ let ghLog: string;
 let ghDir: string;
 
 beforeAll(() => {
-  distRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dp-plugin-only-"));
+  distRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dp-plugin-only-")));
   // Copy ONLY claude-plugin/server, the way the marketplace ships it — no
   // packages/, no node_modules, no pnpm-workspace.yaml above it.
   fs.cpSync(bundleDir, path.join(distRoot, "server"), { recursive: true });
@@ -62,7 +62,7 @@ beforeAll(() => {
 afterAll(() => { fs.rmSync(distRoot, { recursive: true, force: true }); });
 
 beforeEach(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dp-operator-run-"));
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dp-operator-run-")));
   projectRoot = path.join(tmp, "project");
   fs.mkdirSync(path.join(projectRoot, ".deeppairing", "sessions", sid), { recursive: true });
   fs.mkdirSync(path.join(tmp, "home"), { recursive: true });
@@ -159,6 +159,14 @@ describe("#344 — the plugin bundle emits a runnable operator entry", () => {
     // It must NOT send the operator to a CLI they do not have.
     expect(help.stdout).not.toContain("source checkout or npm install");
     expect(ghInvocations()).toEqual([]);
+  });
+
+  it("still runs when the plugin directory is reached through a symlink", () => {
+    const link = path.join(tmp, "linked-plugin");
+    fs.symlinkSync(path.dirname(entry), link, "junction");
+    const bare = spawnSync(process.execPath, [path.join(link, "review-posts.mjs")], { encoding: "utf-8", cwd: projectRoot });
+    expect(bare.status).toBe(1);
+    expect(bare.stderr).toContain("<session-id>");
   });
 
   it("bare invocation is a usage error, not a silent success", () => {

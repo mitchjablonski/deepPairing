@@ -18122,27 +18122,39 @@ function hexval(h,   i, c, v) {
   }
   return v
 }
-function decode(s, start,   out, i, n, ch, nx, v) {
-  out = ""; n = length(s)
-  for (i = start; i <= n; i++) {
-    ch = substr(s, i, 1)
-    if (ch == "\\"") return out
-    if (ch == "\\\\") {
-      i++; nx = substr(s, i, 1)
-      if (nx == "n") out = out "\\n"
-      else if (nx == "t") out = out "\\t"
-      else if (nx == "r") out = out "\\r"
-      else if (nx == "b" || nx == "f") out = out " "
-      else if (nx == "u") {
-        v = hexval(substr(s, i + 1, 4)); i += 4
-        if (v == 9 || v == 10 || v == 11 || v == 12 || v == 13 || v == 32 || v == 133 || v == 160) out = out " "
-        else if (v > 32 && v < 127) out = out sprintf("%c", v)
-        else out = out "?"
+# Split on backslashes rather than walking characters: macOS awk rescans the
+# string on every substr(), so a large command would take seconds.
+function decode(s, start,   out, acc, part, n, i, p, c, v, q, literal) {
+  out = ""; acc = ""; literal = 1
+  n = split(substr(s, start), part, /\\\\/)
+  for (i = 1; i <= n; i++) {
+    p = part[i]
+    if (!literal) {
+      if (p == "") {
+        if (i < n) acc = acc "\\\\"
+        literal = 1
+        continue
       }
-      else out = out nx
-    } else out = out ch
+      c = substr(p, 1, 1); p = substr(p, 2)
+      if (c == "n") c = "\\n"
+      else if (c == "t") c = "\\t"
+      else if (c == "r") c = "\\r"
+      else if (c == "b" || c == "f") c = " "
+      else if (c == "u") {
+        v = hexval(substr(p, 1, 4)); p = substr(p, 5)
+        if (v == 9 || v == 10 || v == 11 || v == 12 || v == 13 || v == 32 || v == 133 || v == 160) c = " "
+        else if (v > 32 && v < 127) c = sprintf("%c", v)
+        else c = "?"
+      }
+      acc = acc c
+    }
+    literal = 0
+    q = index(p, "\\"")
+    if (q) return out acc substr(p, 1, q - 1)
+    acc = acc p
+    if (length(acc) > 4096) { out = out acc; acc = "" }
   }
-  return out
+  return out acc
 }
 { buf = buf $0 "\\n" }
 END {
@@ -18157,7 +18169,7 @@ END {
     gsub(sq, "", cmd); gsub(/"/, "", cmd); gsub(/\\\\/, "", cmd)
     inv = inv || (cmd ~ /(^|[^a-z0-9_])remote[ \\t\\r\\n\\v\\f]+invite([^a-z0-9_]|$)/)
     st = st || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+(allow|retire|alias)([^a-z0-9_]|$)/ || cmd ~ /preflight-blocks\\/[^ \\t\\r\\n]*\\/exception/ || cmd ~ /api\\/stances\\/[^ \\t\\r\\n]*\\/aliases/ || (cmd ~ /(^|[^a-z0-9_])stance[ \\t\\r\\n\\v\\f]+add([^a-z0-9_]|$)/ && cmd ~ /--also/) || (cmd ~ /api\\/artifacts\\/[^ \\t\\r\\n]*\\/status/ && cmd ~ /aliases/))
-    dec = dec || (cmd ~ /(^|[^a-z0-9_])(deeppairing([a-z0-9_./@-]*)?|@deeppairing\\/mcp-server(@[0-9a-z._-]+)?|init\\.js|standalone\\.js)[ \\t\\r\\n\\v\\f]+decide([^a-z0-9_]|$)/ || cmd ~ /api\\/decisions\\/[^ \\t\\r\\n]*/)
+    dec = dec || (cmd ~ /(^|[^a-z0-9_])(deeppairing([a-z0-9_.\\/@-]*)?|@deeppairing\\/mcp-server(@[0-9a-z._-]+)?|init\\.js|standalone\\.js)[ \\t\\r\\n\\v\\f]+decide([^a-z0-9_]|$)/ || cmd ~ /api\\/decisions\\/[^ \\t\\r\\n]*/)
     rest = substr(rest, RSTART + RLENGTH)
   }
   if (inv && st && dec) print ${JSON.stringify(INVITE_STANCE_DECIDE_ASK_JSON)}

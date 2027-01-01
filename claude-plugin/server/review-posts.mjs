@@ -7,6 +7,7 @@ var __export = (target, all) => {
 };
 
 // src/cli/review-posts-entry.ts
+import fs6 from "node:fs";
 import path5 from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15536,7 +15537,15 @@ async function main(argv, entryPath) {
   }
 }
 var entry = fileURLToPath(import.meta.url);
-if (process.argv[1] && path5.resolve(process.argv[1]) === entry) {
+function launchedDirectly(script) {
+  if (!script) return false;
+  try {
+    return fs6.realpathSync(script) === fs6.realpathSync(entry);
+  } catch {
+    return path5.resolve(script) === entry;
+  }
+}
+if (launchedDirectly(process.argv[1])) {
   void main(process.argv.slice(2), entry).then((code) => {
     process.exitCode = code;
   });
