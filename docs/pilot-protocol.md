@@ -36,8 +36,8 @@ and reconcile the change with Mitch before enrollment. Hold the same
 release across the cohort. A later release does not move that pin.
 
 Below, `<version>` means the approved npm version without the tag's leading
-`v`. For example, [v0.1.91](https://github.com/mitchjablonski/deepPairing/releases/tag/v0.1.91)
-uses `0.1.91` at commit `97fe0bb00bbe6f03a7c84526bc919a8803601190`.
+`v`. For example, [v0.1.92](https://github.com/mitchjablonski/deepPairing/releases/tag/v0.1.92)
+uses `0.1.92` at commit `5b63f3a166fe3e58bf37a2f02880aa695fd1d120`.
 That release illustrates the checks. The pilot version remains undecided
 until the approval and enrollment checks are complete.
 
