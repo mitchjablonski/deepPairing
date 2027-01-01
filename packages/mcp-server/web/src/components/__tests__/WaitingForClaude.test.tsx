@@ -2,12 +2,16 @@ import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { WaitingForClaude } from "../WaitingForClaude";
+import { useConnectionStore } from "../../stores/connection";
+
+const STANDALONE_SID = "review_abcdef12_11111111-2222-4333-8444-555555555555";
 
 beforeEach(() => {
   try { localStorage.clear(); } catch {}
 });
 
 afterEach(() => {
+  useConnectionStore.setState({ sessionId: null, reviewEnded: null, activeSessions: [] } as never);
   vi.restoreAllMocks();
 });
 
@@ -39,6 +43,57 @@ describe("WaitingForClaude", () => {
     // panel now points at the linked CLI (`deeppairing doctor`) with
     // the by-path fallback inline.
     expect(screen.getByText(/deeppairing doctor/i)).toBeInTheDocument();
+    expect(screen.getByText(/wrong project\?/i).textContent).toContain("(or node packages/mcp-server/dist/cli/init.js doctor)");
+    expect(screen.getByText(/wrong project\?/i).textContent).not.toContain("(ornode");
+  });
+
+  it("uses agent-neutral copy for standalone review sessions", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    useConnectionStore.setState({ sessionId: STANDALONE_SID, activeSessions: [] } as never);
+
+    const { rerender } = render(<WaitingForClaude />);
+    const status = screen.getByRole("status", { name: "Waiting for your agent" });
+    expect(status).toBeInTheDocument();
+    expect(status.textContent).toMatch(/deepPairing CLI/);
+    expect(status.textContent).not.toMatch(/Claude Code/);
+
+    rerender(<WaitingForClaude variant="drafting" />);
+    const draftingStatus = screen.getByRole("status", { name: "Agent is connected" });
+    expect(draftingStatus).toBeInTheDocument();
+    expect(draftingStatus.textContent).not.toMatch(/Claude|message it below/);
+  });
+
+  it("shows a version-pinned npx doctor command for standalone sessions", async () => {
+    useConnectionStore.setState({ sessionId: STANDALONE_SID, activeSessions: [] } as never);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        pid: 12345,
+        projectRoot: "/home/user/important-project",
+        startedAt: "2026-04-20T10:00:00Z",
+        version: "0.1.91",
+      }),
+    }));
+    render(<WaitingForClaude />);
+    const hint = await screen.findByText(/wrong project\?/i);
+    expect(hint.textContent).toContain("npx -y -p @deeppairing/mcp-server@0.1.91 deeppairing doctor");
+    expect(hint.textContent).not.toContain("node packages/mcp-server/dist/cli/init.js doctor");
+  });
+
+  it("falls back to unpinned npx doctor when standalone daemon-info omits version", async () => {
+    useConnectionStore.setState({ sessionId: STANDALONE_SID, activeSessions: [] } as never);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        pid: 12345,
+        projectRoot: "/home/user/important-project",
+        startedAt: "2026-04-20T10:00:00Z",
+      }),
+    }));
+    render(<WaitingForClaude />);
+    const hint = await screen.findByText(/wrong project\?/i);
+    expect(hint.textContent).toContain("npx -y deeppairing doctor");
+    expect(hint.textContent).not.toContain("@undefined");
   });
 
   it("doesn't surface the PID block when daemon-info fails", async () => {
