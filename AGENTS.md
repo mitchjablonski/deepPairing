@@ -1,10 +1,25 @@
 # Maintainer agent execution policy
 
-For Mitch's workstation agents, route resource-intensive installs, generation,
-full builds, full test suites, E2E runs, and benchmarks through the configured
-remote execution environment. Local WSL is local execution. Local work may
-include editing, lightweight Git operations, static inspection, and browser
-review.
+For Mitch's workstation agents, resource-intensive installs, generation, full
+builds, full test suites, E2E runs, and benchmarks may run in two places: on
+Mitch's M5 Pro Mac, or in the configured remote execution environment. Local
+WSL is not one of them. Editing, lightweight Git operations, static inspection,
+and browser review may run anywhere.
+
+## On the Mac
+
+- Work in your own clone or worktree, never in the primary checkout.
+- Run headless. Set `DEEPPAIRING_NO_OPEN=1` and `BROWSER=none`, and open a
+  visible browser only when it has a clear benefit over headless.
+- Run one full suite at a time across all agents. A full server run uses every
+  core, so check `uptime` first and wait if another suite is running.
+- Leave live daemons, ports 3847-3974, and the real `~/.deeppairing` alone.
+- Stop only the processes you started.
+- A Mac result does not stand in for Linux or Windows. Get platform-specific
+  evidence from hosted CI or the remote environment, and state where each
+  result ran.
+
+## On the remote environment
 
 Use the private operations handoff for connection details, only through the
 necessary private operational transport. Never read or echo private key
@@ -23,11 +38,13 @@ must use the handoff's timing and drain procedure. Never remove another
 operator's markers. Do not assume a general runner configuration from
 project-specific examples.
 
+## Evidence
+
 Use existing required CI gates and completed evidence for the exact commit
 when applicable; avoid redundant heavy reruns solely to change where they ran.
-Do not describe prior local WSL work as server evidence. If remote execution is
-unavailable or unqualified, stop the heavy operation and report that state;
-never silently fall back to local execution or change global security settings.
+Do not describe local work as server evidence. If work needs the remote
+environment and it is unavailable or unqualified, stop that operation and report
+it; never silently substitute another machine or change global security settings.
 
 These rules govern Mitch's workstation agents. External contributors may use
 the local development instructions in CONTRIBUTING.md.

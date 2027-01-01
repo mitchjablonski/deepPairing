@@ -151,7 +151,7 @@ deeppairing demo                          # fire the hero flow
 deeppairing init                          # set up in this project (interactive)
 deeppairing doctor [--fix]                # diagnose / heal install + end-marker issues
 deeppairing guide [--json]                # print the standalone CLI pairing protocol
-deeppairing setup-agent --agent codex     # install marked block for codex|cursor|copilot|opencode
+deeppairing setup-agent --agent codex     # install marked block for codex|cursor|copilot|opencode|generic
 deeppairing open | resume <id>            # start or reopen a standalone review session
 deeppairing present options | page ...    # present options JSON or an HTML page (watched --path or --file)
 deeppairing read-decision | read-page-feedback ...  # read verdicts / anchored feedback
@@ -257,9 +257,11 @@ If something misbehaves, [docs/troubleshooting.md](docs/troubleshooting.md) is
 keyed on the actual error strings, and `deeppairing doctor` diagnoses common
 install issues.
 
-**If the plugin loads but no daemon ever comes up** — the companion UI stays on
-*Waiting for Claude* and never shows an artifact — that's the
+**If the daemon is running but no MCP wrapper has registered a session yet** —
+the companion UI stays on *Waiting for Claude* and never shows an artifact —
+that's the
 [“Waiting for Claude” stays forever](docs/troubleshooting.md#waiting-for-claude-stays-forever)
 entry: most often Claude Code is running in a different folder than the daemon,
-or the MCP server hasn't loaded. On WSL `/mnt/c` first starts, also see
+or the MCP server hasn't loaded (if no daemon started at all, the page won't
+load). On WSL `/mnt/c` first starts, also see
 [Claude Code's MCP startup times out](docs/troubleshooting.md#claude-codes-mcp-startup-times-out-on-mntc).

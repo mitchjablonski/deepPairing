@@ -3,19 +3,16 @@
 This extension is an experimental preview. There is no parity commitment with
 the browser companion, and no date for one.
 
-**The supported workflow is Claude Code plus the browser companion.** Install
-deepPairing the normal way ([INSTALL.md](../../INSTALL.md)) and open the
-companion UI at the daemon's port. That surface is the one the project supports.
+**Use the browser companion for the full review workflow.** See
+[INSTALL.md](../../INSTALL.md) for setup. In the extension, run
+**deepPairing: Open Companion** to focus the sidebar.
 
 ## Known limitations
 
-These come from reading the extension source. This assessment did not perform a
-live VS Code smoke test.
-
-- **Session selection is ignored.** Neither `src/extension.ts` nor
-  `src/webview-provider.ts` carries a session id. The webview opens a WebSocket
-  with a project hash and nothing else, so it gets whatever the daemon sends for
-  the project. You cannot pick a session, and you cannot switch between two.
+- **The sidebar follows the selected session.** When the companion selects
+  a session, the extension reconnects with that session ID and receives a
+  fresh snapshot. It ignores late messages from the previous socket.
+  Notifications can still come from other sessions in the same project.
 - **Writes work in trusted local desktop VS Code only**
   ([#762](https://github.com/mitchjablonski/deepPairing/issues/762)). The
   provider builds one binding from a single `daemon.json`: port, pid,
@@ -40,10 +37,10 @@ live VS Code smoke test.
   read-only and says so. A WSL remote window is also read-only in this slice,
   because remote windows get no credential. Use the browser companion for
   writes in that setup.
-- **No reconnect or disposal parity.** The provider has its own reconnect
-  backoff and its own disposal path. This assessment did not compare either
-  against the browser client. Daemon restarts, changed ports, repeated
-  reconnects, and replay exit may behave differently here.
+- **Reconnects can pause.** The extension retries a dropped connection with
+  increasing delays. A **Session review conflict** pauses automatic retries.
+  Restart the session writer, inspect the saved artifact, then select
+  **Retry connecting**. You can also switch sessions.
 - **Pages can't run or take comments on their parts.** The webview's policy
   blocks inline scripts, and a page's frame inherits it. You can read a page
   and give a verdict, but Run, clickable prototypes and commenting on an
@@ -63,7 +60,9 @@ live VS Code smoke test.
   rewritten (the ~30 s heartbeat). It switches only when that file is removed,
   names another port, or goes stale (90 s) while another daemon is fresh.
   Each switch reloads the webview.
-- **Remote workspaces are untested.** The webview's WebSocket runs in the
+- **Remote workspaces are read-only.** [The #767 checks](https://github.com/mitchjablonski/deepPairing/issues/767#issuecomment-7449841040)
+  verified read-only behavior in Remote SSH, Dev Containers, WSL1 and WSL2.
+  Codespaces remains unverified. The webview's WebSocket runs in the
   extension host, so it reaches a daemon on the remote side. The renderer
   frame loads inside the webview, on the local machine. The provider sets
   `portMapping` for the daemon port, but that is best-effort: VS Code applies
@@ -71,15 +70,11 @@ live VS Code smoke test.
   cover the frame's navigation or its script loads. In a remote setup the
   frame works only when the daemon port reaches the same local port, either
   because VS Code auto-forwards it (`remote.autoForwardPorts`) or through
-  WSL2's localhost forwarding. Otherwise diagrams fall back to source. Nobody
-  has exercised this over SSH, WSL or Codespaces.
+  WSL2's localhost forwarding. Otherwise diagrams fall back to source.
 - **VS Code for Web is unsupported.** The extension needs Node (`fs` to read
   `daemon.json`, `ws` for the socket), so it doesn't run in a browser-hosted
   VS Code. The companion still prefers a valid daemon-origin meta over its
   own `https:` location, so diagrams wouldn't be the blocker there.
-- **No live smoke test.** The package has no test script, and there is no
-  documented smoke test that runs the extension inside VS Code. This assessment
-  read the source and did not exercise the running extension.
 
 ## Package status
 
@@ -103,6 +98,13 @@ webview renders "Web UI not found". The root build orders shared, then
 mcp-server, then the extension, so the web UI exists by the time the extension
 step copies it.
 
+## Testing the preview
+
+After the root build, run `pnpm --filter deeppairing-vscode test` from the
+repository root. These headless tests cover session changes, daemon selection,
+authentication, webview policy and the built assets. They use a simulated
+VS Code host. For the separate checks inside VS Code, see
+[#767](https://github.com/mitchjablonski/deepPairing/issues/767).
+
 [Issue #345](https://github.com/mitchjablonski/deepPairing/issues/345) records
-the support decision behind this preview. Full session binding and an
-authenticated transport would need separate prioritisation.
+the support decision behind this preview.
