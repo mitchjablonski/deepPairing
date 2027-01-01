@@ -22,6 +22,7 @@ interface DaemonInfo {
   pid: number;
   projectRoot: string;
   startedAt: string;
+  version?: string;
 }
 
 const SUGGESTIONS = [
@@ -37,6 +38,10 @@ export function WaitingForClaude({ variant = "no-session" }: { variant?: "no-ses
   const drafting = variant === "drafting";
   const standalone = useIsStandaloneSession();
   const [info, setInfo] = useState<DaemonInfo | null>(null);
+  const daemonVersion = info?.version?.trim();
+  const standaloneDoctorCmd = daemonVersion
+    ? `npx -y -p @deeppairing/mcp-server@${daemonVersion} deeppairing doctor`
+    : "npx -y deeppairing doctor";
   const heading = standalone
     ? (drafting ? "Agent is connected" : "Waiting for your agent")
     : (drafting ? "Claude is connected" : "Waiting for Claude");
@@ -114,9 +119,17 @@ export function WaitingForClaude({ variant = "no-session" }: { variant?: "no-ses
             <span className="text-text-secondary font-mono">{info.projectRoot}</span>
           </div>
           <div className="text-text-muted">
-            Wrong project? Run <code className="bg-surface-elevated px-1 rounded text-[10px]">deeppairing doctor</code> (or{" "}
-            <code className="bg-surface-elevated px-1 rounded text-[10px]">node packages/mcp-server/dist/cli/init.js doctor</code>)
-            from the right directory.
+            {standalone ? (
+              <>
+                Wrong project? Run <code className="bg-surface-elevated px-1 rounded text-[10px]">{standaloneDoctorCmd}</code> from the right directory.
+              </>
+            ) : (
+              <>
+                Wrong project? Run <code className="bg-surface-elevated px-1 rounded text-[10px]">deeppairing doctor</code> (or{" "}
+                <code className="bg-surface-elevated px-1 rounded text-[10px]">node packages/mcp-server/dist/cli/init.js doctor</code>)
+                from the right directory.
+              </>
+            )}
           </div>
         </div>
       )}
