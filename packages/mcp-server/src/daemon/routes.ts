@@ -21,7 +21,7 @@ import { projectHashGate } from "../http/guards.js";
 import { ReviewPostJournalError, reviewPostIdentitySchema, reviewPostLeaseSchema, reviewPostResultSchema } from "../store/review-post-journal.js";
 import { isSessionReviewConflictError } from "../store/session-records.js";
 import { REGISTRATION_HEADER, type StanceExceptionRegistry } from "./stance-exceptions.js";
-import { ProposalPreconditionSchema, ProposalSnapshotSchema } from "@deeppairing/shared";
+import { CommentSchema, ProposalPreconditionSchema, ProposalSnapshotSchema } from "@deeppairing/shared";
 import type { RetirementInput } from "../store/retirement.js";
 import { isStandaloneSessionForProject, isStandaloneSessionId } from "../standalone-session-id.js";
 import { normalizeSessionLabel } from "../session-id.js";
@@ -1790,7 +1790,7 @@ export function createDaemonRoutes(
     // client always sends an object (`{resolvedAt}`), so no empty-body affordance.
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.res;
-    const stamp = z.string().datetime().nullable().optional().safeParse(parsed.body.resolvedAt);
+    const stamp = CommentSchema.shape.humanResolvedAt.safeParse(parsed.body.resolvedAt);
     if (!stamp.success) {
       return c.json({ error: "Expected resolvedAt to be an ISO timestamp or null", code: ERROR_CODES.validation_error }, 400);
     }

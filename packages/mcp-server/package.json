@@ -52,12 +52,12 @@
   },
   "dependencies": {
     "@deeppairing/shared": "workspace:*",
-    "@hono/node-server": "^1.19.13",
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "hono": "^4.12.27",
-    "nanoid": "^5.1.7",
-    "ws": "^8.21.0",
-    "zod": "^4.4.3"
+    "@hono/node-server": "^1.19.20",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "hono": "^4.13.28",
+    "nanoid": "^5.1.16",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.12.1",
@@ -78,7 +78,7 @@
     "@vitejs/plugin-react": "^6.0.1",
     "esbuild": "^0.28.1",
     "happy-dom": "^20.9.0",
-    "mermaid": "^11.15.0",
+    "mermaid": "^11.17.2",
     "motion": "^12.38.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",

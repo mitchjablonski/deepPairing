@@ -47,7 +47,11 @@ export const CLAIM_STRING_LIMITS = {
 } as const;
 
 const nonblank = (max: number) =>
-  z.string().min(1).max(max).refine((s) => s.trim().length > 0, { message: "must not be blank" });
+  // Keep maxLength in the advertised schema. Zod 4.6 counts code points,
+  // while our claim limits and the spec writer count UTF-16 code units.
+  z.string().min(1).max(max, { abort: true })
+    .refine((s) => s.length <= max, { message: `must be at most ${max} UTF-16 code units` })
+    .refine((s) => s.trim().length > 0, { message: "must not be blank" });
 
 const CheckEvidenceSchema = z.object({
   kind: z.literal("check"),

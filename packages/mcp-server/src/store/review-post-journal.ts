@@ -9,6 +9,9 @@ import { samePrTarget, type PostedReviewRecord } from "./posted-reviews.js";
 const digestSchema = z.string().regex(/^[0-9a-f]{64}$/);
 const eventSchema = z.enum(["COMMENT", "REQUEST_CHANGES", "APPROVE"]);
 const timestampSchema = z.iso.datetime();
+// Old posted-reviews.json writers could supply minute-precision UTC. Keep
+// this local so the offline review-posts CLI needn't load every shared schema.
+const legacyPostedAtSchema = z.union([timestampSchema, z.iso.datetime({ precision: -1 })]);
 export const reviewPostResultSchema = z.object({
   id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   htmlUrl: z.string(),
@@ -209,7 +212,7 @@ export class ReviewPostJournal {
         owner: z.string().refine(validRepoOwner).optional(), repo: z.string().refine(validRepoName).optional(),
         event: eventSchema,
         reviewId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-        url: z.url(), postedAt: timestampSchema,
+        url: z.url(), postedAt: legacyPostedAtSchema,
         commentCount: z.number().int().nonnegative(),
       }).passthrough().refine(v => {
         const parsed = parsePrReference(v.pr);
