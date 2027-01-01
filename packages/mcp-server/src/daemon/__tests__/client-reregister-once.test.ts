@@ -234,6 +234,60 @@ it("waits for a pending re-registration and unregisters only the replacement tok
   expect(daemon.registry.resolveToken(siblingToken)?.sessionId).toBe(SESSION);
 });
 
+it("blocks recovery that reaches re-registration after unregister has finished", async () => {
+  let daemon = startDaemon("old-bearer");
+  let registrations = 0;
+  const rejectedRead = pauseRequest();
+  const releaseRejection = pauseRequest();
+  vi.stubGlobal("fetch", (async (url, init) => {
+    const req = new Request(url, init);
+    const pathname = new URL(req.url).pathname;
+    if (pathname === INTERNAL_PATH + "/register") registrations++;
+    const res = await daemon.app.request(req);
+    if (pathname === ARTIFACTS_PATH && res.status === 401) {
+      rejectedRead.resume();
+      await releaseRejection.waiting;
+    }
+    return res;
+  }) as typeof globalThis.fetch);
+  const client = new DaemonClient(PORT, SESSION, fx.dir, "old-bearer");
+  await client.register({ expectedProjectRoot: fx.dir });
+
+  daemon = startDaemon("new-bearer");
+  writeDiscovery("new-bearer");
+  const sibling = await daemon.app.request(INTERNAL_PATH + "/register", {
+    method: "POST",
+    headers: { Authorization: "Bearer new-bearer", "Content-Type": "application/json" },
+    body: JSON.stringify({ expectedProjectRoot: fx.dir }),
+  });
+  expect(sibling.status).toBe(200);
+  const { registrationToken: siblingToken } = await sibling.json();
+
+  const read = client.getArtifacts();
+  const readOutcome = Promise.allSettled([read]);
+  try {
+    await Promise.race([
+      rejectedRead.waiting,
+      read.then(() => { throw new Error("Expected a stale-bearer rejection"); }),
+    ]);
+    await client.unregister();
+  } finally {
+    releaseRejection.resume();
+    await readOutcome;
+  }
+
+  await expect(read).rejects.toThrow("session registration is closing");
+  expect(registrations).toBe(1);
+  expect(daemon.registry.resolveToken(siblingToken)?.sessionId).toBe(SESSION);
+  expect(daemon.registry.hasSharedConnections(SESSION)).toBe(false);
+
+  await client.register({ expectedProjectRoot: fx.dir });
+  await expect(client.getArtifacts()).resolves.toEqual([]);
+  expect(registrations).toBe(2);
+  await client.unregister();
+  expect(daemon.registry.resolveToken(siblingToken)?.sessionId).toBe(SESSION);
+});
+
 it.each(["port", "projectRoot"] as const)("does not replay a bearer discovered for a different %s", async (field) => {
   let daemon = startDaemon("old-bearer");
   const authorizations: Array<string | null> = [];

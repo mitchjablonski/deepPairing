@@ -176,11 +176,11 @@ export class DaemonClient implements IStore {
    * rebind to a possibly-wrong project), or when re-adoption fails.
    */
   private async recoverDaemonConnection(sentWith: DaemonRegistration | undefined, unregistering: boolean): Promise<boolean> {
-    if (!this.projectRoot) return false;
+    if (!this.projectRoot || (this.unregistering && !unregistering)) return false;
     if (this.lastRegisterMeta && !this.lastRegisterMeta.expectedProjectRoot) return false;
     try {
       const info = await ensureDaemon(this.projectRoot, { standalone: isStandaloneSessionId(this.sessionId) });
-      if (!info) return false;
+      if (!info || (this.unregistering && !unregistering)) return false;
       if (info.authToken) this.authToken = info.authToken;
       // The daemon may have respawned on a new port — rebuild baseUrl.
       // N2 (#226 scope 5) — when it's a DIFFERENT port, record a drain-once
@@ -400,6 +400,7 @@ export class DaemonClient implements IStore {
   // --- Session lifecycle ---
 
   private reregistering: Promise<void> | undefined;
+  private unregistering = false;
 
   /**
    * Coalesce recovery and reuse a sibling's completed registration only if
@@ -412,6 +413,8 @@ export class DaemonClient implements IStore {
       await this.reregistering;
       if (this.registration !== sentWith && this.isCurrentDaemon(this.registration)) return;
     }
+    // An in-flight request can reach recovery after unregister has finished.
+    if (this.unregistering) throw new Error("[deepPairing] session registration is closing.");
     this.reregistering ??= this.register(this.lastRegisterMeta).finally(() => { this.reregistering = undefined; });
     await this.reregistering;
   }
@@ -429,6 +432,7 @@ export class DaemonClient implements IStore {
     expectedProjectRoot?: string;
     splitMode?: boolean;
   }): Promise<void> {
+    this.unregistering = false;
     // CC6 — register() bypasses request() (it has its own 403 handling)
     // so add the X-Project-Hash header here too. Without this, the very
     // first call from the wrapper would skip the gate.
@@ -536,6 +540,7 @@ export class DaemonClient implements IStore {
   }
 
   async unregister(): Promise<void> {
+    this.unregistering = true;
     await this.post("/unregister");
   }
 
