@@ -31,8 +31,10 @@ placeholders, not observations or claims that the pilot has started.
 - Existing model-provider data flow for the participant's agent explained:
 - Local files explained per the
   [Local file inventory](pilot-protocol.md#local-file-inventory), including
-  participant-text files (`preflight-residual.json`, `preferences.json`,
-  `feature-overrides.json`, `prompts/`, `sessions/*`):
+  participant-text files (`preflight-blocks.json` — which can hold a copy of
+  the refused proposal, including code — `preflight-residual.json`,
+  `preferences.json`, `ledger-mirror-pending.json`, `feature-overrides.json`,
+  `prompts/`, `sessions/*`):
 - Local files stay on participant's machine unless they choose to send/export;
   pilot does not collect them; stricter no-local-export default vs #434 explained:
 - `/deeppairing:share` creates HTML with diffs by default; HTML export

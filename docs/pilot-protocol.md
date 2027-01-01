@@ -365,11 +365,13 @@ storage is not a promise that agent input never leaves the machine.
 
 Explain the local deepPairing files listed in the
 [Local file inventory](#local-file-inventory) below. In particular,
-`.deeppairing/preflight-residual.json`, `.deeppairing/preferences.json`,
+`.deeppairing/preflight-blocks.json`, `.deeppairing/preflight-residual.json`,
+`.deeppairing/preferences.json`, `.deeppairing/ledger-mirror-pending.json`,
 `.deeppairing/feature-overrides.json`, `.deeppairing/prompts/`, and
 `.deeppairing/sessions/*` can hold text the participant typed (for example,
-the reason they typed when rejecting an admitted artifact, stance reasons,
-renamed feature titles, saved prompts, and review comments). These files stay
+the participant's stance, typed rejection reasons, a copy of a refused proposal
+including code, queued ledger text, renamed feature titles, saved prompts, and
+review comments). These files stay
 on the participant's machine unless they choose to send or export them; the
 pilot does not collect them. Also disclose that `/deeppairing:share` creates a
 self-contained HTML page that includes code diffs by default, and
@@ -402,7 +404,7 @@ location. Keep paths private.
 | `.deeppairing/server.log` | Plugin | MCP server wrapper logs | No | Remove only pilot-owned log entries (or delete if pilot-created). |
 | `.deeppairing/metrics.json` | Both | Local activity counters (written when counted events occur) | No | Delete only if pilot-created; otherwise preserve. |
 | `.deeppairing/preferences.json` | Both | When a rejection, stance, or approved pattern is recorded | **Yes** (stance concepts, reasons, aliases) | Remove only pilot-added rows; restore changed rows from snapshot; delete only if pilot-created and empty. |
-| `.deeppairing/preflight-blocks.json` | Both | When a stance/preflight block fires | **Yes** (matched stance concept and block summary) | Remove only pilot-added entries; restore from snapshot or delete if pilot-created and empty. |
+| `.deeppairing/preflight-blocks.json` | Both | When a stance/preflight block fires | **Yes** (the participant's stance and typed reason, plus a copy of the refused proposal, which can include code) | Remove only pilot-added entries; restore from snapshot or delete if pilot-created and empty. |
 | `.deeppairing/preflight-residual.json` | Both | When the participant manually rejects an artifact the lexical gate admitted with zero token overlap | **Yes** (concept and **the reason the participant typed**) | Remove only pilot-added entries; restore from snapshot or delete if pilot-created and empty. |
 | `.deeppairing/feature-overrides.json` | Both | When the participant renames or regroups a feature in the companion UI | **Yes** (participant-typed feature titles) | Remove only pilot-added overrides; restore from snapshot or delete if pilot-created and empty. |
 | `.deeppairing/ledger-mirror-pending.json` | Both | When a cross-project Philosophy Ledger write fails or contends and is queued for retry | **Yes** (queued stance/rejection text) | Remove only pilot-queued entries; restore from snapshot or delete if pilot-created and empty. |
