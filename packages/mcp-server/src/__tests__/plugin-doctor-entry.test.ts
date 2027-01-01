@@ -17,7 +17,7 @@ let home: string;
 let entry: string;
 
 beforeEach(() => {
-  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dp doctor space "));
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dp doctor space ")));
   plugin = path.join(tmp, "installed plugin");
   project = path.join(tmp, "external project");
   home = path.join(tmp, "scratch home");
