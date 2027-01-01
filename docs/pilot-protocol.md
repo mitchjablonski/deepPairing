@@ -366,9 +366,11 @@ storage is not a promise that agent input never leaves the machine.
 Explain the local deepPairing files participants may see: per project,
 `.deeppairing/sessions/*` contains session records,
 `.deeppairing/daemon.log` contains daemon logs,
-`.deeppairing/metrics.json` records local activity counters, and on the
-plugin path `.deeppairing/server.log` contains MCP server logs; generated
-HTML pages are stored
+`.deeppairing/metrics.json` records local activity counters,
+`.deeppairing/preflight-blocks.json` records recent stance blocks when the gate
+fires, and on the plugin path `.deeppairing/server.log` contains MCP server
+logs and `.deeppairing/last-code-change.json` stores a compatibility timestamp
+when code changes are presented; generated HTML pages are stored
 under `.deeppairing/exports/`; across projects,
 `~/.deeppairing/philosophy/v1.json` is the local ledger and
 `~/.deeppairing/projects.json` is the project registry. These stay on the
@@ -402,7 +404,10 @@ replaces that hook's row under `PostToolUse` in `.claude/settings.local.json`,
 creating `.claude/` and the file if needed. It takes no backup of that
 settings file. The plugin supplies its other hooks itself, so this daemon
 writes no other hook script. When hooks run, they record their state in
-`.deeppairing/hooks-state.json`. The plugin wrapper also checks and installs
+`.deeppairing/hooks-state.json`. Presenting code changes writes
+`.deeppairing/last-code-change.json` (a compatibility timestamp), and a
+stance block writes `.deeppairing/preflight-blocks.json`. The plugin wrapper
+also checks and installs
 the checkpoint hook after registering with a daemon, even one already
 running. In a linked worktree this can change the active worktree while
 the daemon uses the main checkout.
@@ -434,8 +439,10 @@ The standalone path also writes local files.
   never creates a `.gitignore`.
 - Inside `.deeppairing/`, the daemon writes `daemon.json` (port, process ID
   and, on most file systems, a local access token), `daemon.log`,
-  `metrics.json` and `sessions/*` (the plugin path also writes `server.log`).
-  A recorded rejection or stance writes `preferences.json`. The
+  `metrics.json` and `sessions/*` (the plugin path also writes `server.log`
+  and `last-code-change.json`).
+  A recorded rejection or stance writes `preferences.json`, and a stance block
+  writes `preflight-blocks.json`. The
   daemon also records the project in `~/.deeppairing/projects.json`.
 - Where the file system ignores file modes, the token goes to a per-user file
   instead: `deeppairing/<hash>.json` under `$XDG_RUNTIME_DIR`, or else under
@@ -456,9 +463,12 @@ The standalone path also writes local files.
 
 Before the pilot, inventory which of these paths already exist and record
 whether the plugin is already installed and its relevant preferences. On both
-paths, record whether the project's `.deeppairing/preferences.json` existed
-before. Recorded rejections and stances are written there. On the plugin
+paths, record whether the project's `.deeppairing/preferences.json` and
+`.deeppairing/preflight-blocks.json` existed before. Recorded rejections and
+stances are written to `preferences.json`, and recent stance blocks are written
+to `preflight-blocks.json`. On the plugin
 path, also record whether `.deeppairing/`,
+`.deeppairing/last-code-change.json`,
 `.deeppairing/hooks/checkpoint.mjs`, the `.gitignore` line, `.claude/` and
 the checkpoint row in `.claude/settings.local.json` existed before. On the
 standalone path, also record whether the instruction file, the deepPairing
@@ -466,8 +476,10 @@ block, `.deeppairing/` and its hooks, the `.gitignore` line and
 `.claude/settings.local.json` existed before.
 
 Before the pilot touches anything, the participant saves a local snapshot of
-each existing file the pilot may change: `.deeppairing/preferences.json` (on
-both paths), `.claude/settings.local.json`, the instruction file, `.gitignore`
+each existing file the pilot may change: `.deeppairing/preferences.json` and
+`.deeppairing/preflight-blocks.json` (on both paths),
+`.deeppairing/last-code-change.json` (on the plugin path),
+`.claude/settings.local.json`, the instruction file, `.gitignore`
 and any existing deepPairing hook scripts. The
 snapshot stays on the participant's machine and is never collected. At
 offboarding, use it only to restore a replaced row, block or script
@@ -498,10 +510,13 @@ pilot owns, and nothing else.
   pilot added, such as stances under `rejectedApproaches` and entries under
   `approvedPatterns`. Restore any pre-pilot row the pilot changed from the
   snapshot. Keep every later edit the participant made. Delete the file only
-  if the pilot created it and nothing else remains in it.
+  if the pilot created it and nothing else remains in it. Apply the same rule
+  to `.deeppairing/preflight-blocks.json`: remove only pilot-added block
+  entries, or delete it if the pilot created it and nothing else remains.
 - Plugin path: the checkpoint row in `.claude/settings.local.json`, the
-  `checkpoint.mjs` script, and the `.gitignore` line, each only if the pilot
-  added it.
+  `checkpoint.mjs` script, `.deeppairing/last-code-change.json` (restore from
+  the snapshot if pre-existing and updated, or delete if the pilot created it),
+  and the `.gitignore` line, each only if the pilot added it.
 - Standalone path: the deepPairing block; pilot-added hook rows in
   `.claude/settings.local.json` and pilot-written hook scripts; the
   `.gitignore` line; pilot-created `.deeppairing-backup-*` copies once

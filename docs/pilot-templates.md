@@ -30,8 +30,10 @@ placeholders, not observations or claims that the pilot has started.
 - Purpose, duration, requested fields, and voluntary participation explained:
 - Existing model-provider data flow for the participant's agent explained:
 - Local files explained: project `.deeppairing/sessions/*`,
-  `.deeppairing/daemon.log`, `.deeppairing/metrics.json`, plugin-path
-  `.deeppairing/server.log`, and generated HTML in `.deeppairing/exports/`;
+  `.deeppairing/daemon.log`, `.deeppairing/metrics.json`,
+  `.deeppairing/preflight-blocks.json`, plugin-path
+  `.deeppairing/server.log` and `.deeppairing/last-code-change.json`, and
+  generated HTML in `.deeppairing/exports/`;
   global `~/.deeppairing/philosophy/v1.json` and
   `~/.deeppairing/projects.json`:
 - Local files stay on participant's machine unless they choose to send/export;
@@ -49,6 +51,7 @@ placeholders, not observations or claims that the pilot has started.
   the active worktree and main checkout explained. The plugin can install
   its checkpoint hook even when attaching to an existing daemon.
 - Plugin path: `.deeppairing/server.log`, `.deeppairing/metrics.json`,
+  `.deeppairing/preflight-blocks.json`, `.deeppairing/last-code-change.json`,
   `.deeppairing/hooks/checkpoint.mjs`, its row in
   `.claude/settings.local.json`, the `.gitignore` line and
   `.deeppairing/hooks-state.json` explained:
@@ -90,6 +93,7 @@ placeholders, not observations or claims that the pilot has started.
   cleanup checks for each affected location using labels only:
 - Plugin footprint inventory before the pilot (existed / absent / n/a):
   `.deeppairing/`; `.deeppairing/preferences.json`;
+  `.deeppairing/preflight-blocks.json`; `.deeppairing/last-code-change.json`;
   `.deeppairing/metrics.json`; `.deeppairing/server.log`;
   `.deeppairing/hooks/checkpoint.mjs`; `.gitignore` line;
   `.claude/`; checkpoint row in `.claude/settings.local.json`:
@@ -97,8 +101,8 @@ placeholders, not observations or claims that the pilot has started.
   choice / could not isolate):
 - Standalone footprint inventory before the pilot (existed / absent / n/a):
   instruction file; deepPairing block; `.deeppairing/`;
-  `.deeppairing/preferences.json`; `.deeppairing/metrics.json`;
-  `.deeppairing/hooks/`;
+  `.deeppairing/preferences.json`; `.deeppairing/preflight-blocks.json`;
+  `.deeppairing/metrics.json`; `.deeppairing/hooks/`;
   `.gitignore` line; `.claude/` and `.claude/settings.local.json`;
   `~/.deeppairing/projects.json` entry; participant kept local backups:
 - Standalone footprint after the pilot (added / removed / left at
