@@ -29,13 +29,10 @@ placeholders, not observations or claims that the pilot has started.
 
 - Purpose, duration, requested fields, and voluntary participation explained:
 - Existing model-provider data flow for the participant's agent explained:
-- Local files explained: project `.deeppairing/sessions/*`,
-  `.deeppairing/daemon.log`, `.deeppairing/metrics.json`,
-  `.deeppairing/preflight-blocks.json`, plugin-path
-  `.deeppairing/server.log` and `.deeppairing/last-code-change.json`, and
-  generated HTML in `.deeppairing/exports/`;
-  global `~/.deeppairing/philosophy/v1.json` and
-  `~/.deeppairing/projects.json`:
+- Local files explained per the
+  [Local file inventory](pilot-protocol.md#local-file-inventory), including
+  participant-text files (`preflight-residual.json`, `preferences.json`,
+  `feature-overrides.json`, `prompts/`, `sessions/*`):
 - Local files stay on participant's machine unless they choose to send/export;
   pilot does not collect them; stricter no-local-export default vs #434 explained:
 - `/deeppairing:share` creates HTML with diffs by default; HTML export
@@ -50,15 +47,15 @@ placeholders, not observations or claims that the pilot has started.
 - Linked worktrees, if applicable: inventory, snapshot and cleanup in both
   the active worktree and main checkout explained. The plugin can install
   its checkpoint hook even when attaching to an existing daemon.
-- Plugin path: `.deeppairing/server.log`, `.deeppairing/metrics.json`,
-  `.deeppairing/preflight-blocks.json`, `.deeppairing/last-code-change.json`,
-  `.deeppairing/hooks/checkpoint.mjs`, its row in
-  `.claude/settings.local.json`, the `.gitignore` line and
-  `.deeppairing/hooks-state.json` explained:
+- Plugin path: `.deeppairing/hooks/checkpoint.mjs`, its row in
+  `.claude/settings.local.json`, the `.gitignore` line, and plugin-only entries
+  in the [Local file inventory](pilot-protocol.md#local-file-inventory)
+  (including `last-code-change.json` on single-file `present_code_change` cards
+  only, `server.log`, and `skeleton-scopes/`) explained:
 - Standalone path only: the instruction file and block `setup-agent` writes,
-  its `.deeppairing-backup-*` copy, the daemon's `.deeppairing/` files, the
-  `.gitignore` line, `~/.deeppairing/projects.json`, any token file, and the
-  Claude Code hooks it installs when `.claude/` exists explained:
+  its `.deeppairing-backup-*` copy, the `.gitignore` line, the Claude Code
+  hooks installed when `.claude/` exists, and the shared entries in the
+  [Local file inventory](pilot-protocol.md#local-file-inventory) explained:
 - Capability differences for the participant's agent explained as expected,
   not as failures:
 - Withdrawal/end cleanup confirms each affected store has no active writers
@@ -91,20 +88,20 @@ placeholders, not observations or claims that the pilot has started.
 - Standalone `--agent` value and instruction filename only:
 - Linked worktree involved (yes / no). Repeat the relevant inventory and
   cleanup checks for each affected location using labels only:
-- Plugin footprint inventory before the pilot (existed / absent / n/a):
-  `.deeppairing/`; `.deeppairing/preferences.json`;
-  `.deeppairing/preflight-blocks.json`; `.deeppairing/last-code-change.json`;
-  `.deeppairing/metrics.json`; `.deeppairing/server.log`;
-  `.deeppairing/hooks/checkpoint.mjs`; `.gitignore` line;
-  `.claude/`; checkpoint row in `.claude/settings.local.json`:
+- Plugin footprint inventory before the pilot (existed / absent / n/a) —
+  `.deeppairing/` and each applicable path from the
+  [Local file inventory](pilot-protocol.md#local-file-inventory), plus
+  `.gitignore` line, `.claude/`, and checkpoint row in
+  `.claude/settings.local.json` (compare unlisted files against snapshot if
+  `.deeppairing/` pre-existed):
 - Plugin footprint after the pilot (added / removed / left at participant's
   choice / could not isolate):
-- Standalone footprint inventory before the pilot (existed / absent / n/a):
-  instruction file; deepPairing block; `.deeppairing/`;
-  `.deeppairing/preferences.json`; `.deeppairing/preflight-blocks.json`;
-  `.deeppairing/metrics.json`; `.deeppairing/hooks/`;
-  `.gitignore` line; `.claude/` and `.claude/settings.local.json`;
-  `~/.deeppairing/projects.json` entry; participant kept local backups:
+- Standalone footprint inventory before the pilot (existed / absent / n/a) —
+  instruction file, deepPairing block, `.deeppairing/` and each applicable path
+  from the [Local file inventory](pilot-protocol.md#local-file-inventory), plus
+  `.gitignore` line, `.claude/`, `.claude/settings.local.json`, and participant
+  local backups (compare unlisted files against snapshot if `.deeppairing/`
+  pre-existed):
 - Standalone footprint after the pilot (added / removed / left at
   participant's choice / could not isolate):
 - Newer npm release during this window: yes / no / unknown:
