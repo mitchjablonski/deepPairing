@@ -24,6 +24,11 @@ node packages/mcp-server/dist/cli/init.js doctor --fix
 
 > Once you've run `pnpm link --global` (or installed the package), this is just
 > `deeppairing doctor --fix` — the same command [INSTALL.md](../INSTALL.md#cli) lists.
+> Neither a standalone `npx` install nor the Claude Code plugin puts a bare
+> `deeppairing` binary on `PATH`: use
+> `npx -y -p @deeppairing/mcp-server@0.1.91 deeppairing doctor --fix`
+> (standalone — substitute your installed version for `0.1.91`) or
+> `node "<installed>/claude-plugin/server/doctor.mjs" --fix` (plugin).
 
 That covers ~80% of first-time install issues. Below are the specific error
 codes the daemon and wrapper return — paste one into your search bar and it
@@ -37,8 +42,11 @@ You'll see this in the MCP wrapper's stderr panel as a `[deepPairing]` error
 like `Authorization required` or `Missing or invalid Authorization header`.
 
 **What it means:** the daemon expected a `Bearer <token>` header on
-`/api/internal/*` and didn't get one. The token lives in
-`.deeppairing/daemon.json` (mode 0600) and the wrapper reads it on startup.
+`/api/internal/*` and didn't get one. On filesystems that honor POSIX mode
+`0600` (ext4/APFS) and on Windows, which relies on the directory’s existing
+ACLs, the token lives in `.deeppairing/daemon.json` as `authToken`; on
+non-POSIX mounts it moves to a
+per-user sidecar file (see cause 3). The wrapper reads it on startup.
 
 **Most likely causes**, in order:
 
@@ -48,11 +56,19 @@ like `Authorization required` or `Missing or invalid Authorization header`.
    isn't actually running; run `doctor --fix`.
 2. **Two daemons collided on the same port** and the wrong one wrote
    `daemon.json`. Run `doctor --fix` — it will evict the squatter.
-3. **The filesystem doesn't honor POSIX permission bits** (NFS-mounted
-   home, some SMB shares). The daemon refuses to start in this case
-   (the token would be world-readable) and surfaces a FATAL line in
-   `.deeppairing/daemon.log`. Move the project to a local filesystem,
-   or set `DEEPPAIRING_PROJECT_ROOT` to a local path.
+3. **The filesystem doesn't honor POSIX permission bits** (WSL2 `/mnt/c` v9fs,
+   NFS, SMB, some FUSE mounts). The daemon probes mode bits and **still starts**:
+   it leaves only non-sensitive discovery fields (`pid`, `instanceId`, `port`,
+   `startedAt`, `projectRoot`, `version`) in `.deeppairing/daemon.json` and
+   relocates `authToken` to
+   `$XDG_RUNTIME_DIR/deeppairing/<projectHash>.json` (falling back to
+   `<tmpdir>/deeppairing/<projectHash>.json` at mode `0600`). Check
+   `.deeppairing/daemon.log` for `[token]`: if the sidecar path was a symlink
+   or owned by another user, the daemon refuses to write the token (`SECURITY`)
+   and sidecar auth is unavailable until cleared; if even the runtime directory
+   cannot enforce `0600`, it logs a `WARN` and continues. Move the project to a
+   local filesystem, or set `DEEPPAIRING_PROJECT_ROOT` to a local path, if you
+   want `authToken` kept in `.deeppairing/daemon.json`.
 
 ## `project_hash_mismatch` — 403 from the companion UI
 
@@ -175,11 +191,13 @@ Both are hard opt-outs: they win over any `DEEPPAIRING_AUTO_OPEN` value.
 ### Find a pending review when no tab opens
 
 1. In a running project, run `deeppairing url --open` (or `deeppairing port` /
-   `deeppairing status`), ask the agent for the companion URL
-   (`get_companion_url`), or look for the `Companion UI:` URL from the current
-   startup in `.deeppairing/daemon.log`. If the project that opened the first tab has
-   stopped, use another running project's URL. `deeppairing open` starts a
-   fresh standalone review.
+   `deeppairing status`; on a standalone `npx` install without a global binary,
+   prefix with `npx -y -p @deeppairing/mcp-server@0.1.91`, substituting your
+   installed version), ask the agent for
+   the companion URL (`get_companion_url`), or look for the `Companion UI:` URL
+   from the current startup in `.deeppairing/daemon.log`. If the project that
+   opened the first tab has stopped, use another running project's URL.
+   `deeppairing open` starts a fresh standalone review.
 2. If **My active threads** covers the page, choose **Esc**. Select the
    project name and arrow in the header to open **Needs you, across projects**.
 3. Select the review. For another project, wait for the identity check and
@@ -320,11 +338,13 @@ node claude-plugin/server/review-posts.mjs <session-id>
 # (equivalently: node packages/mcp-server/dist/cli/init.js review-posts <session-id>)
 ```
 
-Pass `--help` for the full verb list; it prints its own absolute path in every
-example, and names the project it is acting on so a run from the wrong
-directory can't be mistaken for an empty journal. Five of its verbs are
-entirely offline; `reconcile` is the one that reads GitHub, and it only ever
-reads.
+Pass `--help` to `review-posts.mjs` for the full verb list (in `v0.1.91`, the
+`deeppairing review-posts --help` subcommand treats `--help` as a session id
+and prints `[]` rather than help); `review-posts.mjs --help` prints its own
+absolute path in every example, and names the project it is acting on so a run
+from the wrong directory can't be mistaken for an empty journal. Five of its
+verbs are entirely offline; `reconcile` is the one that reads GitHub, and it
+only ever reads.
 
 Only a `reserved` operation can be cancelled, with
 `<entry> <session-id> cancel-reserved <operation-id>`.
@@ -374,6 +394,11 @@ To inspect it:
 deeppairing doctor          # lists every *.lock with owner pid, liveness and age
 deeppairing doctor --fix    # removes only locks whose owner is provably dead
 ```
+
+(Without a global `deeppairing` binary, run
+`npx -y -p @deeppairing/mcp-server@0.1.91 deeppairing doctor` on standalone
+installs — substituting your installed version — or
+`node "<installed>/claude-plugin/server/doctor.mjs"` on plugin installs.)
 
 `doctor --fix` also removes stranded breaker guards (`<lock>.break`,
 `<lock>.break.recover`) whose owner is provably dead. It never removes a lock
