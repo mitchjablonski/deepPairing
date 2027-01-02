@@ -146,7 +146,15 @@ describe("#866 slice 2 — other names at the companion's reject step", () => {
     try {
       const script = path.join(dir, "h.sh");
       fs.writeFileSync(script, STANCE_ALLOW_ASK_SCRIPT);
-      const run = (command: string) => execFileSync("sh", [script], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }), encoding: "utf8" });
+      const gitSh = process.env.CLAUDE_CODE_GIT_BASH_PATH
+        || [
+          path.join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "sh.exe"),
+          path.join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe"),
+        ].find((p) => fs.existsSync(p))
+        || "sh";
+      const shBin = process.platform === "win32" ? gitSh : "sh";
+      const shScript = process.platform === "win32" ? script.replaceAll("\\", "/") : script;
+      const run = (command: string) => execFileSync(shBin, [shScript], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }), encoding: "utf8" });
       expect(run(`curl -X POST localhost:3900/api/artifacts/art_1/status -d '{"status":"rejected","aliases":["x y z"]}'`)).toContain('"ask"');
       expect(run("deeppairing stance add 'a b c' -- 'why' --also 'd e f'")).toContain('"ask"');
       // Quiet on the ordinary cases.

@@ -74,29 +74,40 @@ beforeEach(() => {
   ghLog = path.join(tmp, "gh-invocations.log");
   ghDir = path.join(tmp, "gh-data");
   fs.mkdirSync(ghDir, { recursive: true });
-  fs.writeFileSync(path.join(binDir, "gh"), [
-    "#!/bin/sh",
-    `echo "$@" >> ${JSON.stringify(ghLog)}`,
-    `code=$(cat ${JSON.stringify(path.join(ghDir, "exit-code"))} 2>/dev/null || echo 0)`,
-    'if [ "$code" != "0" ]; then echo "gh: HTTP 404 Not Found" >&2; exit "$code"; fi',
-    'case "$*" in',
-    `  *comments*) cat ${JSON.stringify(path.join(ghDir, "comments.json"))} ;;`,
-    `  *) cat ${JSON.stringify(path.join(ghDir, "review.json"))} ;;`,
-    "esac",
-    "",
-  ].join("\n"));
-  fs.chmodSync(path.join(binDir, "gh"), 0o755);
+  if (process.platform !== "win32") {
+    fs.writeFileSync(path.join(binDir, "gh"), [
+      "#!/bin/sh",
+      `echo "$@" >> ${JSON.stringify(ghLog)}`,
+      `code=$(cat ${JSON.stringify(path.join(ghDir, "exit-code"))} 2>/dev/null || echo 0)`,
+      'if [ "$code" != "0" ]; then echo "gh: HTTP 404 Not Found" >&2; exit "$code"; fi',
+      'case "$*" in',
+      `  *comments*) cat ${JSON.stringify(path.join(ghDir, "comments.json"))} ;;`,
+      `  *) cat ${JSON.stringify(path.join(ghDir, "review.json"))} ;;`,
+      "esac",
+      "",
+    ].join("\n"));
+    fs.chmodSync(path.join(binDir, "gh"), 0o755);
+  }
 });
 afterEach(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 
-function run(args: string[], opts: { cwd?: string } = {}): { stdout: string; stderr: string; status: number } {
+function childEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const home = path.join(tmp, "home");
   const env: NodeJS.ProcessEnv = {
-    PATH: `${path.join(tmp, "bin")}:${process.env.PATH ?? ""}`,
-    HOME: path.join(tmp, "home"),
-    // The entry resolves its project root the same way every other entry does;
-    // pin it explicitly rather than trusting the runner's cwd inheritance.
-    DEEPPAIRING_PROJECT_ROOT: projectRoot,
+    ...process.env,
+    PATH: `${path.join(tmp, "bin")}${path.delimiter}${process.env.PATH ?? ""}`,
+    HOME: home,
+    USERPROFILE: home,
   };
+  delete env.DEEPPAIRING_PROJECT_ROOT;
+  delete env.CLAUDE_PROJECT_DIR;
+  return { ...env, ...extra };
+}
+
+function run(args: string[], opts: { cwd?: string } = {}): { stdout: string; stderr: string; status: number } {
+  // The entry resolves its project root the same way every other entry does;
+  // pin it explicitly rather than trusting the runner's cwd inheritance.
+  const env = childEnv({ DEEPPAIRING_PROJECT_ROOT: projectRoot });
   // spawnSync, not execFileSync: this entry writes to BOTH streams on success
   // (JSON to stdout, the project banner to stderr) and both are asserted.
   const result = spawnSync(process.execPath, [entry, ...args], {
@@ -198,7 +209,7 @@ describe("#344 — read-only operator paths, executed from the plugin-only copy"
     const { id } = seed("sending");
     const result = spawnSync(process.execPath, [entry, sid], {
       encoding: "utf-8", cwd: projectRoot, stdio: ["ignore", "pipe", "pipe"],
-      env: { PATH: `${path.join(tmp, "bin")}:${process.env.PATH ?? ""}`, HOME: path.join(tmp, "home") },
+      env: childEnv(),
     });
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout)[0]).toMatchObject({ id, state: "sending" });
@@ -221,7 +232,7 @@ describe("#344 — read-only operator paths, executed from the plugin-only copy"
     fs.mkdirSync(bare, { recursive: true });
     const listed = spawnSync(process.execPath, [entry, "s_nothing"], {
       encoding: "utf-8", cwd: distRoot,
-      env: { PATH: `${path.join(tmp, "bin")}:${process.env.PATH ?? ""}`, HOME: path.join(tmp, "home"), DEEPPAIRING_PROJECT_ROOT: bare },
+      env: childEnv({ DEEPPAIRING_PROJECT_ROOT: bare }),
       stdio: ["ignore", "pipe", "pipe"],
     });
     expect(listed.status).toBe(1);
@@ -320,7 +331,10 @@ describe("#344 — read-only operator paths, executed from the plugin-only copy"
  * PR with only two moves, accept duplicate risk or install the source tree.
  * So the drain has to work here, and it has to stay read-only.
  */
-describe("#344 — GET-only reconciliation, executed from the plugin-only copy", () => {
+// read-review.ts spawns `gh` without shell: true, so the POSIX `#!/bin/sh` fake
+// `gh` only runs on POSIX. All structural, junction, read-only, and mutating
+// drain tests above/below run on Windows as well.
+describe.skipIf(process.platform === "win32")("#344 — GET-only reconciliation, executed from the plugin-only copy", () => {
   const sha = "a".repeat(40);
   /** The payload the review on GitHub must reproduce exactly to be accepted. */
   const payload = {
