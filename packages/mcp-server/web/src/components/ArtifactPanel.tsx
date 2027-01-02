@@ -388,7 +388,9 @@ export const ArtifactPane = forwardRef<HTMLDivElement, { artifact: Artifact; chi
       // #403 — the scrolling pane a diagram popover must stay visible inside
       // (with the sticky chrome marked below): DiagramRegionLayer measures it.
       data-dp-pane=""
-      className={`flex-1 h-full min-h-0 min-w-0 overflow-y-auto p-4 space-y-4 scroll-shadow w-full focus:outline-none ${
+      // `relative` contains the visually hidden labels inside: without it they
+      // stretch the document and the wheel scrolls the whole app.
+      className={`relative flex-1 h-full min-h-0 min-w-0 overflow-y-auto p-4 space-y-4 scroll-shadow w-full focus:outline-none ${
         // #680 — a page artifact always opens full-width: it is its own layout.
         contentWidth === "constrained" && artifact.type !== "page" ? "max-w-4xl mx-auto" : ""
       }`}
