@@ -2,10 +2,10 @@ import { test, expect } from "./test.js";
 import { AttentionDaemon } from "./attention-walkthrough-harness.js";
 
 /**
- * The review panes scroll; the window never does. Visually hidden labels are
- * absolutely positioned, so a pane that doesn't contain them lets every label
- * below the fold stretch the document, and the wheel then drags the whole app
- * up over an empty band.
+ * The review panes and the sidebar scroll; the window never does. Visually
+ * hidden labels are absolutely positioned, so a scroller that doesn't contain
+ * them lets every label below the fold stretch the document, and the wheel then
+ * drags the whole app up over an empty band.
  */
 const lines = Array.from({ length: 12 }, (_, i) => ({ kind: "add", content: `const value${i} = ${i};`, newNumber: i + 1 }));
 const ARTIFACTS = {
@@ -44,3 +44,26 @@ for (const [type, content] of Object.entries(ARTIFACTS)) {
     }
   });
 }
+
+test("unread labels in a long sidebar never make the window scroll", async ({ page }, info) => {
+  const daemon = await AttentionDaemon.create(info);
+  const session = "window-sidebar";
+  const add = (id: string) => daemon.post(session, "artifacts", { id, type: "page", title: id, content: ARTIFACTS.page });
+  try {
+    await daemon.post(session, "register", { title: "Window scroll" });
+    await add("open");
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await page.goto(`${daemon.baseURL}/?session=${session}&artifact=open`);
+    await expect(page.locator('[data-dp-pane][data-artifact-id="open"]:not([inert])')).toBeVisible({ timeout: 15_000 });
+    // Arriving while another review is open is what makes them unread.
+    for (let i = 0; i < 30; i++) await add(`late-${i}`);
+    const sidebar = page.getByTestId("sidebar-scroll");
+    await expect(sidebar.getByText("Unread", { exact: true })).toHaveCount(30);
+    await sidebar.hover();
+    for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 1_500);
+    await expect.poll(() => sidebar.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - window.innerHeight)).toBeLessThanOrEqual(0);
+  } finally {
+    await daemon.close(info);
+  }
+});

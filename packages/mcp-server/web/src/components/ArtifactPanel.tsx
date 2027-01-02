@@ -1039,7 +1039,7 @@ function ArtifactSidebar({
       {/* Inner scroll container — the new-item pip is positioned against the
           OUTER (relative) box so it stays pinned to the visible edge instead of
           scrolling away with the list. */}
-      <div ref={scrollRef} data-testid="sidebar-scroll" className="h-full overflow-y-auto" onScroll={() => setFocusTip(null)}>
+      <div ref={scrollRef} data-testid="sidebar-scroll" className="relative h-full overflow-y-auto" onScroll={() => setFocusTip(null)}>
       {/* Collapse toggle + grouping selector */}
       <div className="flex items-center justify-between">
         <button
