@@ -390,3 +390,18 @@ jobs:
           src/__tests__/plugin-operator-entry.test.ts
           src/__tests__/plugin-doctor-entry.test.ts
           src/__tests__/stance-aliases-at-reject-866.test.ts
+
+      # Windows runs the Bash ask hook under Git Bash and exercises NTFS
+      # junctions on the shipped plugin entries. hook-contract.test.ts is
+      # excluded on Windows pending #1001 (concurrent stop-hook lock updates);
+      # hook-scripts-drift.test.ts runs on ubuntu/macos (dynamic ESM import).
+      - name: Shipped hooks and plugin entries on Windows
+        if: matrix.os == 'windows-latest'
+        run: >-
+          pnpm --filter @deeppairing/mcp-server exec vitest run
+          src/hooks/__tests__/stance-allow-ask.test.ts
+          src/hooks/__tests__/stop-hook-blocking-types.test.ts
+          src/hooks/__tests__/stop-hook-skeleton-drift.test.ts
+          src/__tests__/plugin-operator-entry.test.ts
+          src/__tests__/plugin-doctor-entry.test.ts
+          src/__tests__/stance-aliases-at-reject-866.test.ts
