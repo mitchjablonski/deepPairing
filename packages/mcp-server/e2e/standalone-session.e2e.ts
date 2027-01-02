@@ -445,9 +445,15 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
     await page.locator(`button[data-artifact-item="${inline.artifactId}"]`).click();
     const inlinePane = page.locator(`[data-dp-pane][data-artifact-id="${inline.artifactId}"]:not([inert])`);
     const collapsed = inlinePane.getByRole("button", { name: /Respond \/ Request changes \/ Reject/ });
-    if (await collapsed.isVisible()) await collapsed.click();
+    const editor = inlinePane.getByPlaceholder(/Respond to the agent on this artifact/);
     const verdictReason = "Please show the event order.";
-    await inlinePane.getByPlaceholder(/Respond to the agent on this artifact/).fill(verdictReason);
+    // The panel renders open for a moment, then collapses to the button once it
+    // knows the end is off screen. Seeing the editor isn't a settled state, so
+    // the fill is part of the retry; text in the box keeps the panel open.
+    await expect(async () => {
+      if (!(await editor.isVisible())) await collapsed.click({ timeout: 1_000 });
+      await editor.fill(verdictReason, { timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     const [verdictResponse] = await Promise.all([
       page.waitForResponse((response) => response.url().endsWith(`/api/artifacts/${inline.artifactId}/status`) &&
         response.request().method() === "POST"),
