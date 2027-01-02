@@ -1,0 +1,1 @@
+import{bt as e,it as t}from"./index-DCLxrXY7.js";function n(n){let r=e(e=>e.active),i=t(n,r);return i===`closed`||i===`frozen`}export{n as t};

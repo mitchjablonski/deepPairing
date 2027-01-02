@@ -3,12 +3,10 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
 
-// E4 — vite is EXACT-PINNED to 8.0.3 in package.json: 8.1.x changed the
-// chunking heuristics and hoisted the lazy renderers' shared dependency
-// (zod + @deeppairing/shared) back into the ENTRY chunk — +29kB gz,
-// giving back half of D6's code-split win (449/133 → 555/162). Before
-// re-bumping, verify `ZodError` stays OUT of dist/web/assets/index-*.js
-// and the entry stays ~135kB gz (or add manualChunks to force the split).
+// Keep Vite exact-pinned. Chunk boundaries change between versions (#113).
+// On upgrades compare the gzipped entry plus all JS modulepreloads in
+// dist/web/index.html. The entry alone misses shared chunks such as Zod.
+// Also run the extension's web-dist-assets test against the new build.
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
