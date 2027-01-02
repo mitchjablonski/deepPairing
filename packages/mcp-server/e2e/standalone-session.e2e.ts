@@ -445,9 +445,15 @@ test("standalone CLI resumes the exact session and reads browser feedback withou
     await page.locator(`button[data-artifact-item="${inline.artifactId}"]`).click();
     const inlinePane = page.locator(`[data-dp-pane][data-artifact-id="${inline.artifactId}"]:not([inert])`);
     const collapsed = inlinePane.getByRole("button", { name: /Respond \/ Request changes \/ Reject/ });
-    if (await collapsed.isVisible()) await collapsed.click();
+    const editor = inlinePane.getByPlaceholder(/Respond to the agent on this artifact/);
+    // A short page opens this panel by itself once its end is on screen, so the
+    // button may not exist yet, or may vanish mid-click. Retry until the editor is there.
+    await expect(async () => {
+      if (!(await editor.isVisible())) await collapsed.click({ timeout: 1_000 });
+      await expect(editor).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     const verdictReason = "Please show the event order.";
-    await inlinePane.getByPlaceholder(/Respond to the agent on this artifact/).fill(verdictReason);
+    await editor.fill(verdictReason);
     const [verdictResponse] = await Promise.all([
       page.waitForResponse((response) => response.url().endsWith(`/api/artifacts/${inline.artifactId}/status`) &&
         response.request().method() === "POST"),
