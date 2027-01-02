@@ -530,7 +530,7 @@ function FocusDoc({ artifact, exactSource, sourceOriginId, artifacts, sessionLab
       <div className="dp-focus h-screen text-text-primary flex flex-col" data-testid="focus-view">
         <style>{FOCUS_CSS}</style>
         {banner}
-        <div ref={scrollRef} data-dp-pane="" data-artifact-id={artifact.id} className="flex-1 min-h-0 overflow-y-auto">
+        <div ref={scrollRef} data-dp-pane="" data-artifact-id={artifact.id} className="relative flex-1 min-h-0 overflow-y-auto">
           <div className="mx-auto px-0 sm:px-6 pt-0 sm:pt-6 max-w-[1188px]">
             <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-3 gap-y-1.5 px-5 sm:px-1 py-2 text-2xs text-text-muted">
               <span className="inline-flex items-center gap-2 min-w-0">
